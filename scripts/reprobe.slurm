@@ -1,5 +1,5 @@
 #!/bin/bash
-# Rerun `predict` on finished 64x runs, for the probes added after they ran (vapor map, MLP), and
+# Rerun `predict` on finished 64x runs, for the probes added after they ran (vapor map), and
 # keep their latents in $LATENTS. Scores go to each run's own wandb run, under its own group and
 # tags; nothing is retrained. Trained runs load last.ckpt; POD, Downsample and the random
 # encoders are rebuilt from their config and seed, as `evaluate` built them.

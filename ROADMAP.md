@@ -29,7 +29,7 @@ representation score, and the Spearman rank correlation between the two.
   decode) at the ConvAE latent sizes, as the second architecture family.
 - LN2 and R515B for generalization; cross-fluid transfer (fit the probe on FC-72, test on LN2).
 - Representation metrics, cheapest first:
-  - **Readout (trivial probes):** ridge, then a 1-hidden-layer MLP, predicting fluid, wall temperature,
+  - **Readout (trivial probes):** ridge (linear only: the decoder is the nonlinear readout), predicting fluid, wall temperature,
     vapor fraction, heater heat flux / Nusselt number, interface length and bubble count.
     Controls: POD at the same latent size, a random-init encoder, shuffled labels. For spatial
     latents, add a 1×1-conv probe that predicts the vapor mask.
