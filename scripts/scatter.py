@@ -1,96 +1,193 @@
-"""Headline figure: reconstruction error against readout probe score, one point per model.
+"""Headline figures: reconstruction against linear readout, one point per model.
 
 Reads the wandb runs that hold both test/* and probe/* (written by `evaluate` and `fit_test` in
-scripts/common.sh), averages seeds, and writes figures/scatter.png plus a table on stdout.
+scripts/common.sh), averages seeds, and writes two figures plus a table on stdout:
+  figures/scatter.png    every compression ratio: test VRMSE against mean ridge probe R²
+  figures/scatter64.png  64x only: (a) the same axes; (b) the vapor map, read by the model's own
+                         decoder against read linearly off the latent
 
     uv run python scripts/scatter.py
 """
 
 import matplotlib.pyplot as plt
 import numpy as np
+from matplotlib.transforms import Bbox
 from scipy.stats import spearmanr
 
 from bubblelat.runs import latest_runs
 
 FIELDS = ["dfun", "temperature", "velx", "vely"]
 PROBES = ["vapor_frac", "interface_len", "bubble_count", "wall_temp"]
-# family -> (label, color, marker, filled). At most three hues in a scatter (any two marks can
-# be neighbors), so the ConvAE variants share its hue and differ by marker.
+# family -> (label, color, marker, filled). At most three hues in a scatter (any two marks can be
+# neighbors), one per kind: fixed baselines, the CNN and the ViT. Variants within a kind differ by
+# marker; untrained encoders are hollow.
+BASE, CNN, VIT = "#2a78d6", "#1baf7a", "#eb6834"
 FAMILIES = {
-    "downsample": ("Downsample", "#2a78d6", "s", True),
-    "pod": ("POD", "#eb6834", "^", True),
-    "convae": ("ConvAE", "#1baf7a", "o", True),
-    "convvae": ("ConvVAE", "#1baf7a", "D", True),
-    "conv_ae_random": ("ConvAE, untrained", "#1baf7a", "o", False),
+    "downsample": ("Downsample", BASE, "s", True),
+    "pod": ("POD", BASE, "^", True),
+    "convae": ("ConvAE", CNN, "o", True),
+    "convvae": ("ConvVAE", CNN, "D", True),
+    "conv_ae_random": ("ConvAE, untrained", CNN, "o", False),
+    "vitae": ("ViTAE", VIT, "o", True),
+    "vitvae": ("ViTVAE", VIT, "D", True),
+    "vit_ae_random": ("ViTAE, untrained", VIT, "o", False),
 }
-INK, MUTED, GRID, SURFACE = "#0b0b0b", "#898781", "#e1e0d9", "#fcfcfb"
+UNTRAINED = {"conv_ae_random", "vit_ae_random"}
+INK, MUTED, GRID, SURFACE, NOTE = "#0b0b0b", "#898781", "#e1e0d9", "#fcfcfb", "#52514e"
 
 
 def load() -> list[dict]:
-    """One row per (experiment, model): seed mean and std of both scores, latest job only."""
+    """One row per (experiment, model): seed mean and std of each score, latest job only."""
     rows = []
     for (group, name), runs in latest_runs("probe/vapor_frac", "test/vrmse/dfun").items():
-        err = np.array([np.mean([r.summary[f"test/vrmse/{f}"] for f in FIELDS]) for r in runs])
-        probe = np.array([np.mean([r.summary[f"probe/{p}"] for p in PROBES]) for r in runs])
         family = group if group in FAMILIES else name.split("-")[0]
-        beta = runs[0].config["model"]["loss"]["init_args"].get("beta") if family == "convvae" else None
-        rows.append({"family": family, "name": name, "seeds": len(runs), "beta": beta,
-                     "compression": round(runs[0].config["model/compression"]),
-                     "err": err.mean(), "err_std": err.std(), "probe": probe.mean(), "probe_std": probe.std()})
+        loss = runs[0].config["model"]["loss"] or {}
+        row = {"family": family, "name": name, "seeds": len(runs),
+               "beta": loss.get("init_args", {}).get("beta"),
+               "compression": round(runs[0].config["model/compression"])}
+        for key, f in [("err", lambda s: np.mean([s[f"test/vrmse/{f}"] for f in FIELDS])),
+                       ("probe", lambda s: np.mean([s[f"probe/{p}"] for p in PROBES])),
+                       ("map", lambda s: s.get("probe/vapor_map_iou", np.nan)),
+                       ("map_dec", lambda s: s.get("probe/vapor_map_iou_decoder", np.nan))]:
+            v = np.array([f(r.summary) for r in runs], dtype=float)
+            row[key], row[f"{key}_std"] = v.mean(), v.std()
+        rows.append(row)
     return sorted(rows, key=lambda r: r["err"])
+
+
+def label(r: dict) -> str:
+    return FAMILIES[r["family"]][0] + (f" β={r['beta']}" if r["beta"] else "")
+
+
+def points(ax, rows: list[dict], x: str, y: str) -> None:
+    """One errorbar mark per row (seed std as bars), each family labeled once for the legend."""
+    seen = {h.get_label() for h in ax.get_legend_handles_labels()[0]}
+    for r in rows:
+        name, color, marker, filled = FAMILIES[r["family"]]
+        ax.errorbar(r[x], r[y], xerr=r[f"{x}_std"], yerr=r[f"{y}_std"], fmt=marker, ms=9,
+                    color=color, mfc=color if filled else SURFACE, mec=color, mew=2, elinewidth=1,
+                    label=None if name in seen else name)
+        seen.add(name)
+
+
+def annotate(ax, rows: list[dict], x: str, y: str, notes: list[str | None]) -> None:
+    """Direct labels. Marks within 20 px share one label ("ViTAE, ViTVAE β=0.01"); each label
+    takes the first spot, right of its mark and then left, that stays inside the axes and covers
+    no earlier label or mark. Call after the layout is final: placement is in display pixels."""
+    renderer = ax.figure.canvas.get_renderer()
+    inside = ax.get_window_extent(renderer)
+    px = [ax.transData.transform((r[x], r[y])) for r in rows]
+    taken = [Bbox.from_bounds(a - 7, b - 7, 14, 14) for a, b in px]
+    groups = []  # indices of marks that coincide on screen
+    for k in sorted(range(len(rows)), key=lambda k: -px[k][1]):
+        near = next((g for g in groups if np.hypot(*(px[g[0]] - px[k])) < 20), None)
+        near.append(k) if near is not None else groups.append([k])
+    for g in groups:
+        order = list(FAMILIES)
+        g.sort(key=lambda k: (order.index(rows[k]["family"]), rows[k]["beta"] or 0))
+        text = ", ".join(notes[k] for k in g if notes[k])
+        if not text:
+            continue
+        spots = [(side * 8, dy) for side in (1, -1) for dy in (5, -12, 18, -26)]
+        for dx, dy in spots:
+            a = ax.annotate(text, (rows[g[0]][x], rows[g[0]][y]), xytext=(dx, dy),
+                            textcoords="offset points", fontsize=9, color=NOTE,
+                            ha="left" if dx > 0 else "right")
+            box = a.get_window_extent(renderer)
+            if inside.containsx(box.x1) and inside.containsx(box.x0) and \
+                    not any(box.overlaps(t) for t in taken):
+                break
+            if (dx, dy) != spots[-1]:
+                a.remove()
+        taken.append(box)
+
+
+def freeze_layout(fig) -> None:
+    fig.canvas.draw()
+    fig.set_layout_engine("none")
+
+
+def style(ax) -> None:
+    ax.set_facecolor(SURFACE)
+    ax.grid(color=GRID, linewidth=0.8)
+    ax.set_axisbelow(True)
+    ax.spines[["top", "right"]].set_visible(False)
+
+
+def legend(ax, **kw) -> None:
+    handles, labels = ax.get_legend_handles_labels()
+    names = [f[0] for f in FAMILIES.values()]
+    order = sorted(range(len(labels)), key=lambda i: names.index(labels[i]))
+    ax.legend([handles[i] for i in order], [labels[i] for i in order], frameon=False, **kw)
+
+
+def log_err_axis(ax) -> None:
+    ax.set_xscale("log")
+    ax.set_xticks([0.05, 0.1, 0.2, 0.3, 0.5, 1.0, 2.0],
+                  ["0.05", "0.1", "0.2", "0.3", "0.5", "1.0", "2.0"])
+    ax.minorticks_off()
+    ax.set_xlabel("reconstruction error: test VRMSE, mean of 4 fields (log, lower is better)")
+    ax.set_ylabel("linear readout: ridge probe R², mean of 4 targets")
+
+
+def spearman(rows: list[dict]) -> tuple[float, int]:
+    fitted = [r for r in rows if r["family"] not in UNTRAINED]
+    return spearmanr([r["err"] for r in fitted], [r["probe"] for r in fitted]).statistic, len(fitted)
+
+
+def all_ratios(rows: list[dict]) -> None:
+    rho, n = spearman(rows)
+    fig, ax = plt.subplots(figsize=(7.5, 5), layout="constrained", facecolor=SURFACE)
+    style(ax)
+    points(ax, rows, "err", "probe")
+    log_err_axis(ax)
+    ax.set_title(f"Probe score follows reconstruction only loosely (Spearman {rho:+.2f}, {n} models)",
+                 loc="left", fontsize=12)
+    legend(ax, loc="lower left")
+    freeze_layout(fig)
+    # Compression only: the beta variants are labeled in the 64x figure.
+    annotate(ax, rows, "err", "probe", [None if r["beta"] else f"{r['compression']}×" for r in rows])
+    fig.savefig("figures/scatter.png", dpi=200)
+
+
+def at_64x(rows: list[dict]) -> None:
+    rows = [r for r in rows if r["compression"] == 64]
+    rho, n = spearman(rows)
+    fig, (a, b) = plt.subplots(1, 2, figsize=(12, 5), layout="constrained", facecolor=SURFACE)
+    for ax in (a, b):
+        style(ax)
+
+    points(a, rows, "err", "probe")
+    log_err_axis(a)
+    a.set_title(f"(a) Better reconstruction, not better readout (ρ={rho:+.2f}, n={n})",
+                loc="left", fontsize=12)
+
+    points(b, rows, "map_dec", "map")
+    b.set_xlabel("vapor map IoU, read by the model's own decoder")
+    b.set_ylabel("vapor map IoU, read linearly off the latent")
+    b.set_title("(b) Vapor map: read by the decoder vs read linearly", loc="left", fontsize=12)
+    legend(b, loc="lower right")
+    freeze_layout(fig)
+    for ax, x, y in [(a, "err", "probe"), (b, "map_dec", "map")]:
+        annotate(ax, rows, x, y, [label(r) for r in rows])
+    fig.savefig("figures/scatter64.png", dpi=200)
 
 
 def main() -> None:
     rows = load()
-    print(f"{'model':20s} {'compr':>6s} {'seeds':>5s} {'VRMSE':>7s} {'probe R2':>9s}")
+    print(f"{'model':24s} {'compr':>6s} {'seeds':>5s} {'VRMSE':>7s} {'probe R2':>9s} "
+          f"{'map lin':>8s} {'map dec':>8s}")
     for r in rows:
-        label = FAMILIES[r["family"]][0] + (f" b={r['beta']}" if r["beta"] else "")
-        print(f"{label:20s} {r['compression']:5d}x {r['seeds']:5d} {r['err']:7.3f} {r['probe']:9.3f}")
-    trained = [r for r in rows if r["family"] != "conv_ae_random"]
-    rho = spearmanr([r["err"] for r in trained], [r["probe"] for r in trained]).statistic
-    print(f"Spearman(error, probe) over {len(trained)} trained or fitted models: {rho:.2f}")
+        print(f"{label(r):24s} {r['compression']:5d}x {r['seeds']:5d} {r['err']:7.3f} "
+              f"{r['probe']:9.3f} {r['map']:8.3f} {r['map_dec']:8.3f}")
+    print("Spearman(error, probe): all ratios {:+.2f} over {} models; 64x {:+.2f} over {}".format(
+        *spearman(rows), *spearman([r for r in rows if r["compression"] == 64])))
 
     plt.rcParams.update({"font.size": 11, "axes.edgecolor": "#c3c2b7", "text.color": INK,
                          "axes.labelcolor": INK, "xtick.color": MUTED, "ytick.color": MUTED})
-    fig, ax = plt.subplots(figsize=(7.5, 5), layout="constrained", facecolor=SURFACE)
-    ax.set_facecolor(SURFACE)
-    seen = set()
-    for r in rows:
-        label, color, marker, filled = FAMILIES[r["family"]]
-        ax.errorbar(r["err"], r["probe"], xerr=r["err_std"], yerr=r["probe_std"], fmt=marker,
-                    ms=9, color=color, mfc=color if filled else SURFACE, mec=color, mew=2,
-                    elinewidth=1, label=None if label in seen else label)
-        seen.add(label)
-        # ConvAE and its beta-VAE variants nearly coincide: label ConvAE on the left and stack
-        # the beta labels on the right.
-        if r["beta"]:
-            note, offset, ha = f"β={r['beta']}", (9, 9 if r["beta"] >= 0.1 else -14), "left"
-        else:
-            # Points of one family that coincide share one label, e.g. "4×, 16×".
-            twins = [q for q in rows if q["family"] == r["family"] and not q["beta"]
-                     and abs(np.log(q["err"] / r["err"])) < 0.03 and abs(q["probe"] - r["probe"]) < 0.01]
-            if r is not twins[0]:
-                continue
-            note = ", ".join(f"{c}×" for c in sorted(q["compression"] for q in twins))
-            offset, ha = ((-7, 6), "right") if r["family"] == "convae" else ((7, 6), "left")
-        ax.annotate(note, (r["err"], r["probe"]), xytext=offset, textcoords="offset points",
-                    fontsize=9, color="#52514e", ha=ha)
-    ax.set_xscale("log")
-    ax.set_xticks([0.05, 0.1, 0.2, 0.3, 0.5, 1.0], ["0.05", "0.1", "0.2", "0.3", "0.5", "1.0"])
-    ax.minorticks_off()
-    ax.set_xlabel("reconstruction error: test VRMSE, mean of 4 fields (log scale, lower is better)")
-    ax.set_ylabel("readout: ridge probe R², mean of 4 targets")
-    ax.set_title(f"Probe score follows reconstruction only loosely (Spearman {rho:.2f}, {len(trained)} models)",
-                 loc="left", fontsize=12)
-    ax.grid(color=GRID, linewidth=0.8)
-    ax.set_axisbelow(True)
-    ax.spines[["top", "right"]].set_visible(False)
-    handles, labels = ax.get_legend_handles_labels()
-    names = [f[0] for f in FAMILIES.values()]
-    order = sorted(range(len(labels)), key=lambda i: names.index(labels[i]))
-    ax.legend([handles[i] for i in order], [labels[i] for i in order], frameon=False, loc="lower left")
-    fig.savefig("figures/scatter.png", dpi=200)
-    print("wrote figures/scatter.png")
+    all_ratios(rows)
+    at_64x(rows)
+    print("wrote figures/scatter.png, figures/scatter64.png")
 
 
 if __name__ == "__main__":
