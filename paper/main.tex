@@ -1,0 +1,245 @@
+\documentclass[11pt]{article}
+\usepackage[margin=1in]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\usepackage{xcolor}
+\usepackage[numbers,sort&compress]{natbib}
+\usepackage[hidelinks]{hyperref}
+\usepackage{cleveref}
+
+\graphicspath{{../figures/}}  % written by scripts/scatter.py and scripts/cost.py
+\newcommand{\todo}[1]{\textcolor{red}{[TODO: #1]}}
+
+\title{Better Reconstruction, Less Readable Latents:\\
+Compressing Boiling Simulations with CNN and Transformer Autoencoders}
+\author{Yi Cao\\EECS 221, University of California, Irvine}
+\date{December 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Latent generative models for physics compress each simulation frame before modeling it, and the
+autoencoder is usually chosen by reconstruction error. We ask whether that choice also gives a
+good latent space. On the pool-boiling simulations of BubbleML 2.0 we train convolutional and
+vision-transformer autoencoders, plain and variational, and compare them with POD and
+downsampling on three axes: cost, reconstruction, and latent quality (how much of the physics a
+linear probe reads off the frozen latent, and, in progress, how well the latent suits a diffusion
+model). At $64\times$ compression the transformer reconstructs best (mean VRMSE 0.19 against
+0.21 for the CNN) at equal compute and lower memory, yet its latent is the less linearly readable
+one: wall-temperature $R^2$ 0.55 against 0.71, and its readout barely improves on a randomly
+initialized encoder. Across the six models at $64\times$, lower reconstruction error goes with
+\emph{worse} readout (Spearman $\rho=+0.66$). \todo{diffusability and ablation results.}
+\end{abstract}
+
+\section{Introduction}
+Neural emulators of fluid flow increasingly work in a learned latent space: an autoencoder
+compresses each frame, and a generative or autoregressive model evolves the compressed state
+\citep{rombach2022ldm,rozet2025lost,solera2024betavae}. The autoencoder is typically selected by
+how well it reconstructs. \citet{rozet2025lost} found that emulation accuracy holds up at high
+compression even as reconstruction degrades, which suggests that reconstruction error is a
+weak guide to what the downstream model needs.
+
+Boiling makes the question concrete. A frame of a pool-boiling simulation holds a signed
+distance field to the liquid--vapor interface, temperature and velocity
+\citep{hassan2023bubbleml}. The physically important content (where the bubbles are, how large,
+how hot the heater) is low-dimensional, but sharp interfaces make pixel errors large. We compress
+BubbleML 2.0 frames and evaluate each model on three axes:
+\begin{enumerate}
+  \item \textbf{Performance}: parameters, FLOPs, training memory and throughput.
+  \item \textbf{Reconstruction}: field errors in physical units, by frequency band, and on the
+        vapor mask.
+  \item \textbf{Latent quality}: linear readout of physical quantities from the frozen latent
+        \citep{alain2016probes}, and \emph{diffusability}, how easily a generative model fits
+        the latent distribution \citep{skorokhodov2025diffusability}. \todo{diffusability: in
+        progress.}
+\end{enumerate}
+Our main finding so far is that the two families of autoencoder disagree: at the same latent size
+the transformer reconstructs better and the CNN gives the more linearly readable latent.
+
+\section{Setup}
+
+\paragraph{Data.} We use the 2D pool-boiling runs of BubbleML 2.0 \citep{bubbleformer2025}: 94
+runs in five directories (FC-72, saturated and subcooled; LN2, saturated and subcooled; R515B,
+saturated), each run one heater wall temperature. Each frame has four fields (signed distance
+\texttt{dfun}, temperature, $u$, $v$), average-pooled from $512^2$ to $128^2$. The first 100
+frames of each run (the transient start) are dropped. Temperature is mapped per run to
+$(T-T_\text{bulk})/(T_\text{wall}-T_\text{bulk})\in[0,1]$, so neither the fluid nor the wall
+temperature is visible as an absolute value; fields are then standardized with training
+statistics. Splits are by run, never by frame: within each directory, runs sorted by wall
+temperature go to validation at positions $i\equiv 1$ and test at $i\equiv 3 \pmod 5$, so the
+held-out runs interpolate in wall temperature. \todo{frame counts per split.}
+
+\paragraph{Models.} All learned models map a $4\times128\times128$ frame to a
+$4\times16\times16$ latent ($64\times$ compression) unless stated otherwise.
+\emph{ConvAE}: three levels of two $3\times3$ convolutions with GroupNorm and GELU, each followed
+by average pooling (widths 32, 64, 128), mirrored with nearest-neighbor upsampling.
+\emph{ViTAE}: an MAE-style transformer \citep{he2022mae} without masking; $8\times8$ patches,
+4 pre-norm blocks of width 192 and 3 heads (ViT-Tiny width \citep{dosovitskiy2021vit}) in
+the encoder and in the decoder, a linear map to 4 channels per token, fixed 2D sin-cos position
+embeddings, and a linear map back to patch pixels. \emph{ConvVAE} and \emph{ViTVAE} share these
+backbones with a diagonal Gaussian latent and loss
+$\text{MSE}+\beta\,\mathrm{KL}(q(z|x)\,\|\,\mathcal N(0,I))$ \citep{higgins2017beta}, with the KL
+in nats per data element ($\beta=2$ is the ELBO of a unit-variance decoder); the latent is the
+posterior mean. Baselines are \emph{POD} (the top-$r$ principal components of 8192 training
+frames, the optimal linear autoencoder \citep{baldi1989pca}) and \emph{Downsample}
+(average-pool, nearest-neighbor upsample). For the compression sweep the ConvAE uses 1--4
+pooling levels ($4\times$--$256\times$) and the baselines use matching rank or factor.
+
+\paragraph{Training.} MSE on normalized fields, AdamW at learning rate $10^{-3}$ with cosine decay
+to zero, 50 epochs, batch 32, fp32, one NVIDIA A30 per run. Three seeds for every learned model
+except ViTVAE $\beta=0.1$ (one seed); we report the seed mean and standard deviation.
+
+\paragraph{Reconstruction metrics.} In physical units on the test runs: per-field VRMSE (RMSE
+divided by the frame's spatial standard deviation, so 1 means no better than the frame mean
+\citep{ohana2024well}), the same ratio within three wavenumber bands, and IoU of the vapor mask
+($\texttt{dfun}>0$).
+
+\paragraph{Latent quality: linear readout.} Each model's encoder is frozen and its latent
+flattened. Ridge regression is fit on the training runs, its penalty chosen on the validation runs
+(25 values, log-spaced relative to the largest squared singular value, so the score does not
+depend on the latent's scale) and scored on the test runs. Targets per frame: vapor fraction,
+interface length (vapor--liquid pixel edges), bubble count (4-connected vapor regions), wall
+temperature (standardized within each directory, so it is not a proxy for the fluid), and the
+fluid (one-hot, scored by accuracy). A spatial probe reads a $32\times32$ map of cell vapor
+fractions, scored by IoU of cells above one half; the same score for the model's own
+reconstruction (``decoder IoU'') bounds what the latent holds, and the probe asks how much of it is
+linear. We use linear probes only: the decoder is already a trained nonlinear readout, so
+reconstruction measures how much the latent keeps. Controls are POD, Downsample and randomly
+initialized encoders \citep{hewitt2019control}.
+
+\paragraph{Latent quality: diffusability.} \todo{Define the protocol. Candidates, cheapest first:
+(i) label-free geometry of the latent, intrinsic dimension (TwoNN \citep{facco2017twonn}) and
+effective rank (RankMe \citep{garrido2023rankme}); (ii) spectral content of the latent and its
+sensitivity to downsampling, which \citet{skorokhodov2025diffusability} link to diffusion quality;
+(iii) directly, a small diffusion model or latent stepper trained on each frozen latent with
+equal budget, scored by sample statistics against held-out runs \citep{rozet2025lost}.}
+
+\section{Results}
+
+\subsection{Reconstruction}
+\Cref{tab:recon} lists the test VRMSE per field. Learned models beat both baselines at every ratio
+on every field, and ConvAE error grows by $1.6$--$2\times$ per factor of four in compression. At
+$64\times$ the transformer has the lowest error on every field, most clearly on the signed
+distance (0.077 against 0.109). The Gaussian latent costs nothing in reconstruction at
+$\beta=0.01$ and little at $\beta=0.1$.
+
+\begin{table}[t]
+\centering\small
+\caption{Test VRMSE per field (lower is better), mean over seeds; seed standard deviations are at
+most 0.004. Downsample and POD are deterministic.}
+\label{tab:recon}
+\begin{tabular}{llrrrrr}
+\toprule
+Ratio & Model & \texttt{dfun} & temperature & $u$ & $v$ & mean \\
+\midrule
+$4\times$   & Downsample & 0.042 & 0.368 & 0.188 & 0.168 & 0.192 \\
+            & ConvAE     & 0.038 & 0.078 & 0.061 & 0.057 & 0.059 \\
+\midrule
+$16\times$  & Downsample & 0.092 & 0.585 & 0.330 & 0.296 & 0.326 \\
+            & POD        & 0.080 & 0.181 & 0.156 & 0.143 & 0.140 \\
+            & ConvAE     & 0.063 & 0.166 & 0.131 & 0.119 & 0.120 \\
+\midrule
+$64\times$  & Downsample & 0.180 & 0.758 & 0.485 & 0.440 & 0.466 \\
+            & POD        & 0.147 & 0.299 & 0.277 & 0.250 & 0.243 \\
+            & ConvAE     & 0.109 & 0.276 & 0.238 & 0.212 & 0.209 \\
+            & ViTAE      & \textbf{0.077} & 0.254 & 0.232 & 0.202 & 0.191 \\
+            & ViTVAE $\beta=0.01$ & \textbf{0.077} & \textbf{0.250} & \textbf{0.230} & \textbf{0.200} & \textbf{0.189} \\
+            & ViTVAE $\beta=0.1$ & 0.082 & 0.258 & 0.234 & 0.205 & 0.195 \\
+\midrule
+$256\times$ & Downsample & 0.331 & 0.865 & 0.648 & 0.602 & 0.612 \\
+            & POD        & 0.269 & 0.466 & 0.435 & 0.394 & 0.391 \\
+            & ConvAE     & 0.200 & 0.393 & 0.391 & 0.346 & 0.333 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\todo{spectral bands and vapor-mask IoU; ConvVAE with the cosine schedule, or drop it.}
+
+\subsection{Performance}
+\Cref{fig:cost} compares the cost of the $64\times$ models. The ViTAE has $8\times$ the
+parameters of the ConvAE (3.7\,M against 0.45\,M) but the same forward compute (2.3 GFLOP per
+frame) and 64\% of its training memory, because its activations live on 256 tokens rather than
+on full-resolution feature maps. Training throughput is equal within measurement noise on an
+RTX~3080; on the A30 the ViTAE trained about 30\% more steps per second. The VAE variants cost
+the same as their backbones.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{cost.png}
+\caption{Cost of the $64\times$ models: parameters, forward GFLOP per frame, peak training
+memory at batch 32 and training throughput (fp32). POD's 1024 modes are fitted in closed form.}
+\label{fig:cost}
+\end{figure}
+
+\subsection{Latent quality: linear readout}
+\Cref{fig:scatter} and \cref{tab:probe} hold the main result. Across all compression ratios,
+reconstruction and readout broadly agree (Spearman $\rho=-0.56$ between error and mean probe
+$R^2$ over 14 trained or fitted models): heavier compression hurts both. At a fixed $64\times$
+the relation reverses ($\rho=+0.66$, six models). The ViT models reconstruct best but sit below
+the ConvAE on every scalar readout, most of all wall temperature (0.55 against 0.71), and on the
+linear vapor map (IoU 0.32 against 0.34), although their decoder reconstructs that map better
+(0.72 against 0.63). The ViT latent holds more of the geometry, in a less linear form.
+
+The random-encoder controls separate the architecture from training. Training lifts the
+ConvAE's wall-temperature readout from 0.41 (random weights) to 0.71; for the ViTAE it moves from
+0.53 to only 0.55, and vapor fraction even drops (0.89 to 0.87). Whatever the transformer learns
+to reconstruct, it does not make these quantities more linearly available than a random
+transformer's features. The variational latent does not change this: ViTVAE at $\beta=0.01$
+matches ViTAE on every probe, and $\beta=0.1$ is slightly worse.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{scatter64.png}
+\caption{$64\times$ models. (a) Test reconstruction error against mean ridge-probe $R^2$ over four
+targets; hollow marks are randomly initialized encoders. (b) The $32\times32$ vapor map, read by the model's own decoder against read linearly off
+the latent. Bars are seed standard deviations.}
+\label{fig:scatter}
+\end{figure}
+
+\begin{table}[t]
+\centering\small
+\caption{Linear readout at $64\times$ on the test runs: $R^2$ for scalar targets, accuracy for the
+fluid, IoU for the vapor map (linear probe, and the decoder for reference). Seed standard
+deviations are at most 0.017 ($R^2$) and 0.008 (IoU).}
+\label{tab:probe}
+\begin{tabular}{lrrrrrrr}
+\toprule
+Model & vapor frac. & interface & bubbles & wall temp. & fluid & map (lin.) & map (dec.) \\
+\midrule
+Downsample          & 0.867 & 0.891 & 0.657 & 0.670 & 0.676 & 0.291 & 0.444 \\
+POD                 & 0.866 & 0.894 & 0.694 & 0.606 & 0.722 & 0.316 & 0.479 \\
+ConvAE, random      & 0.734 & 0.799 & 0.622 & 0.408 & 0.654 & 0.179 & 0.009 \\
+ConvAE              & \textbf{0.940} & \textbf{0.962} & \textbf{0.700} & \textbf{0.713} & \textbf{0.753} & \textbf{0.338} & 0.632 \\
+ViTAE, random       & 0.891 & 0.924 & 0.612 & 0.532 & 0.657 & 0.218 & 0.000 \\
+ViTAE               & 0.868 & 0.908 & 0.697 & 0.551 & 0.711 & 0.319 & 0.717 \\
+ViTVAE $\beta=0.01$ & 0.869 & 0.909 & 0.696 & 0.548 & 0.715 & 0.323 & \textbf{0.721} \\
+ViTVAE $\beta=0.1$  & 0.855 & 0.899 & 0.696 & 0.548 & 0.687 & 0.299 & 0.711 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Latent quality: diffusability}
+\todo{results.}
+
+\subsection{Ablations: input fields and loss}
+\todo{Planned, ViTAE at $64\times$, one seed each: dfun-weighted MSE; MSE plus a gradient loss;
+input dfun and temperature only (2 latent channels); dfun only (1 latent channel). Question:
+does the readout gap come from what the model sees or what the loss rewards, rather than from the
+architecture?}
+
+\section{Discussion}
+\todo{What the reversal means for choosing an autoencoder for latent emulation; whether linear
+readout and diffusability agree; why a transformer's latent might be less linear (global mixing
+of tokens against the convolution's locality).}
+
+\paragraph{Limitations.} One latent size for the architecture comparison; one transformer
+configuration; linear probes measure linear accessibility, not information content; held-out runs
+interpolate in wall temperature, so cross-fluid extrapolation is untested.
+
+\bibliographystyle{plainnat}
+\bibliography{refs}
+\end{document}
