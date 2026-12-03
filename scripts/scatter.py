@@ -40,6 +40,8 @@ def load() -> list[dict]:
     """One row per (experiment, model): seed mean and std of each score, latest job only."""
     rows = []
     for (group, name), runs in latest_runs("probe/vapor_frac", "test/vrmse/dfun").items():
+        if group == "vit_ablation":
+            continue
         family = group if group in FAMILIES else name.split("-")[0]
         loss = runs[0].config["model"]["loss"] or {}
         row = {"family": family, "name": name, "seeds": len(runs),

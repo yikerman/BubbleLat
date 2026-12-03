@@ -26,7 +26,7 @@ def main() -> None:
     curves = {}  # (compression, family) -> relative error per shell, mean of seeds and fields
     for (group, name), runs in latest_runs("spectrum.dfun.error", "test/vrmse/dfun").items():
         family = name.split("-")[0]
-        if group == "conv_ae_random" or family not in FAMILIES:
+        if group in {"conv_ae_random", "vit_ae_random", "vit_ablation"} or family not in FAMILIES:
             continue
         ratio = [np.sqrt(np.array(r.summary[f"spectrum.{f}.error"]) / np.array(r.summary[f"spectrum.{f}.target"]))
                  for r in runs for f in fields]

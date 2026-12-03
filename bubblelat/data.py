@@ -24,6 +24,22 @@ FIELDS = ["dfun", "temperature", "velx", "vely"]
 SPLITS = ["train", "val", "test"]
 
 
+def transform_dfun(x: torch.Tensor, spec: str | None) -> torch.Tensor:
+    """Optional point-wise transform of dfun that preserves its zero level set (vapor: dfun > 0).
+
+    Spec is "<fn>:<scale>", e.g. "tanh:0.5" or "clamp:1".
+    """
+    if not spec:
+        return x
+    fn, scale = spec.split(":")
+    s = float(scale)
+    if fn == "tanh":
+        return torch.tanh(x / s)
+    if fn == "clamp":
+        return (x / s).clamp(-1.0, 1.0)
+    raise ValueError(f"unknown dfun_transform {spec!r}")
+
+
 class Run:
     """One cached simulation run and its metadata."""
 
@@ -78,12 +94,15 @@ class FrameDataset(Dataset):
     """Every `stride`-th stored frame with simulation index t >= `burn_in` of the given runs."""
 
     def __init__(self, runs: list[Run], fields: list[str], burn_in: int,
-                 mean: torch.Tensor | float = 0.0, std: torch.Tensor | float = 1.0, stride: int = 1):
+                 mean: torch.Tensor | float = 0.0, std: torch.Tensor | float = 1.0, stride: int = 1,
+                 dfun_transform: str | None = None):
         self.runs = runs
         units = [run.units(fields) for run in runs]
         self.shift = [shift + scale * mean for shift, scale in units]  # per run, (C,)
         self.scale = [scale * std for _, scale in units]
         self.channels = [[run.fields.index(f) for f in fields] for run in runs]
+        self.dfun_idx = fields.index("dfun") if ("dfun" in fields and dfun_transform) else None
+        self.dfun_transform = dfun_transform
         self.index = [(r, i) for r, run in enumerate(runs)
                       for i, t in enumerate(run.t) if t >= burn_in][::stride]
         self.arrays: dict[int, np.ndarray] = {}  # memory-mapped lazily, once per worker
@@ -94,7 +113,10 @@ class FrameDataset(Dataset):
     def read(self, r: int, i: int) -> torch.Tensor:
         if r not in self.arrays:
             self.arrays[r] = np.load(self.runs[r].path, mmap_mode="r")
-        return torch.from_numpy(np.array(self.arrays[r][i, self.channels[r]]))  # (C, H, W)
+        x = torch.from_numpy(np.array(self.arrays[r][i, self.channels[r]]))  # (C, H, W)
+        if self.dfun_idx is not None:
+            x[self.dfun_idx] = transform_dfun(x[self.dfun_idx], self.dfun_transform)
+        return x
 
     def __getitem__(self, k: int) -> dict:
         r, i = self.index[k]
@@ -125,7 +147,8 @@ class BubbleMLData(L.LightningDataModule):
 
     def __init__(self, data_dirs: list[str], holdout_every: int = 5, fields: list[str] = FIELDS,
                  burn_in: int = 100, batch_size: int = 16, num_workers: int = 4,
-                 stats_frames: int = 64, predict_stride: int = 8):
+                 stats_frames: int = 64, predict_stride: int = 8,
+                 dfun_transform: str | None = None):
         super().__init__()
         self.predict_stride = predict_stride
         self.data_dirs, self.fields = data_dirs, fields
@@ -133,6 +156,7 @@ class BubbleMLData(L.LightningDataModule):
         self.burn_in = burn_in
         self.batch_size, self.num_workers = batch_size, num_workers
         self.stats_frames = stats_frames
+        self.dfun_transform = dfun_transform
 
     def setup(self, stage: str | None = None) -> None:
         if hasattr(self, "mean"):
@@ -148,12 +172,14 @@ class BubbleMLData(L.LightningDataModule):
 
     def _stats(self, runs: list[Run]) -> tuple[torch.Tensor, torch.Tensor]:
         """Per-field mean and std over evenly spaced training frames, in run units."""
-        x = self._spaced(FrameDataset(runs, self.fields, self.burn_in), self.stats_frames * len(runs))
+        ds = FrameDataset(runs, self.fields, self.burn_in, dfun_transform=self.dfun_transform)
+        x = self._spaced(ds, self.stats_frames * len(runs))
         return x.mean(dim=(0, 2, 3)), x.std(dim=(0, 2, 3))
 
     def train_frames(self, n: int) -> torch.Tensor:
         """At most n evenly spaced normalized training frames, for closed-form model fits."""
-        train = FrameDataset(self.splits["train"], self.fields, self.burn_in, self.mean, self.std)
+        train = FrameDataset(self.splits["train"], self.fields, self.burn_in, self.mean, self.std,
+                             dfun_transform=self.dfun_transform)
         return self._spaced(train, n)
 
     def describe(self) -> dict:
@@ -161,7 +187,8 @@ class BubbleMLData(L.LightningDataModule):
         return {f"data/{s}_runs": [r.id for r in runs] for s, runs in self.splits.items()}
 
     def _loader(self, split: str, shuffle: bool = False, stride: int = 1) -> DataLoader:
-        ds = FrameDataset(self.splits[split], self.fields, self.burn_in, self.mean, self.std, stride)
+        ds = FrameDataset(self.splits[split], self.fields, self.burn_in, self.mean, self.std,
+                          stride, dfun_transform=self.dfun_transform)
         return DataLoader(ds, batch_size=self.batch_size, shuffle=shuffle,
                           num_workers=self.num_workers, persistent_workers=self.num_workers > 0)
 
