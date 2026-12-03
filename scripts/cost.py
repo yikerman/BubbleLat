@@ -21,8 +21,7 @@ from torch.utils.flop_counter import FlopCounterMode
 
 from bubblelat.models import POD
 
-MODELS = {"pod": "POD", "convae": "conv_ae", "convvae": "conv_vae", "vitae": "vit_ae",
-          "vitvae": "vit_vae"}
+MODELS = {"pod": "POD", "convae": "conv_ae", "vitae": "vit_ae", "vitvae": "vit_vae"}
 SHAPE = (4, 128, 128)
 BATCH = yaml.safe_load(Path("configs/hpc3.yaml").read_text())["data"]["batch_size"]
 DEVICE = "cuda"
@@ -80,16 +79,16 @@ def measure(family: str, config: str) -> dict:
     return row
 
 
-PANELS = [("params", "parameters (millions)", 1e-6, "{:.1f} M"),
-          ("gflop", "forward pass, GFLOP per frame", 1, "{:.2f}"),
-          ("mem", f"training peak memory, GiB (batch {BATCH})", 1, "{:.2f}"),
-          ("fps", "training throughput, frames/s", 1, "{:,.0f}")]
+PANELS = [("params", "parameters (M)", 1e-6, "{:.2f} M"),
+          ("gflop", "forward (GFLOP / frame)", 1, "{:.2f}"),
+          ("mem", f"peak train memory (GiB, b={BATCH})", 1, "{:.2f}"),
+          ("fps", "train throughput (frames/s)", 1, "{:,.0f}")]
 
 
 def plot(rows: list[dict], gpu: str) -> None:
     plt.rcParams.update({"font.size": 11, "text.color": INK, "xtick.color": MUTED,
                          "ytick.color": INK})
-    fig, axes = plt.subplots(1, len(PANELS), figsize=(13, 3.2), sharey=True, layout="constrained",
+    fig, axes = plt.subplots(1, len(PANELS), figsize=(12.5, 2.7), sharey=True, layout="constrained",
                              facecolor=SURFACE)
     names = [FAMILIES[r["family"]][0] for r in rows]
     trained = np.array([not np.isnan(r["mem"]) for r in rows])

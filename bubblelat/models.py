@@ -151,7 +151,7 @@ class ViTAE(Autoencoder):
     """
 
     def __init__(self, in_channels: int = 4, patch_size: int = 8, latent_channels: int = 4,
-                 dim: int = 192, depth: int = 4, heads: int = 3):
+                 dim: int = 192, depth: int = 4, heads: int = 3, refine: bool = False):
         super().__init__()
         self.patch_size = patch_size
         self.patch_embed = nn.Conv2d(in_channels, dim, patch_size, stride=patch_size)
@@ -162,6 +162,14 @@ class ViTAE(Autoencoder):
         self.decoder = nn.Sequential(*[Block(dim, heads, qkv_bias=True) for _ in range(depth)],
                                      nn.LayerNorm(dim),
                                      nn.Linear(dim, in_channels * patch_size ** 2))
+        if refine:
+            # Tiny zero-initialized residual conv head to smooth cross-patch boundary seams.
+            last = nn.Conv2d(32, in_channels, 3, padding=1)
+            nn.init.zeros_(last.weight)
+            nn.init.zeros_(last.bias)
+            self.refine = nn.Sequential(nn.Conv2d(in_channels, 32, 3, padding=1), nn.GELU(), last)
+        else:
+            self.refine = None
 
     def pos_embed(self, grid: torch.Size, like: torch.Tensor) -> torch.Tensor:
         return build_sincos2d_pos_embed(list(grid), like.shape[-1], device=like.device,
@@ -175,7 +183,8 @@ class ViTAE(Autoencoder):
     def decode(self, z):
         t = self.latent_embed(to_tokens(z))
         t = self.decoder(t + self.pos_embed(z.shape[2:], t))
-        return F.pixel_shuffle(from_tokens(t, z.shape[2:]), self.patch_size)
+        xhat = F.pixel_shuffle(from_tokens(t, z.shape[2:]), self.patch_size)
+        return xhat + self.refine(xhat) if self.refine is not None else xhat
 
 
 class ViTVAE(GaussianLatent, ViTAE):

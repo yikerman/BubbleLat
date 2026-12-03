@@ -65,16 +65,16 @@ def print_probe(entries: list) -> None:
               f"{mlin:6.3f} {mdec:6.3f}")
 
 
-def print_ablations(all_runs: dict) -> None:
+def print_group(all_runs: dict, target_group: str, title: str) -> None:
     rows = []
     for (group, name), runs in all_runs.items():
-        if group == "vit_ablation" or (group == "vit_vae" and name.startswith("vitae-")):
+        if group == target_group or (group == "vit_vae" and name.startswith("vitae-")):
             tag = "baseline (MSE, raw)" if group == "vit_vae" else runs[0].id.split("-")[-2]
             rows.append((group != "vit_vae", tag, runs))
-    if not any(is_abl for is_abl, _, _ in rows):
+    if not any(is_target for is_target, _, _ in rows):
         return
-    print("\n=== ViTAE 64x ablations (test) ===")
-    hdr = (f"{'variant':20s} {'n':>2s}  {'dfun':>6s} {'temp':>6s} {'velx':>6s} {'vely':>6s}  "
+    print(f"\n=== {title} ===")
+    hdr = (f"{'variant':22s} {'n':>2s}  {'dfun':>6s} {'temp':>6s} {'velx':>6s} {'vely':>6s}  "
            f"{'vIoU':>6s}  {'probe4':>6s} {'Twall':>6s} {'mapLin':>6s} {'mapDec':>6s}")
     print(hdr)
     for _, tag, runs in sorted(rows, key=lambda r: (r[0], r[1])):
@@ -84,9 +84,10 @@ def print_ablations(all_runs: dict) -> None:
         tw, _ = mean_std(runs, lambda s: s.get("probe/wall_temp", np.nan))
         mlin, _ = mean_std(runs, lambda s: s.get("probe/vapor_map_iou", np.nan))
         mdec, _ = mean_std(runs, lambda s: s.get("probe/vapor_map_iou_decoder", np.nan))
+
         def fmt(x):
             return "   ---" if np.isnan(x) else f"{x:6.3f}"
-        print(f"{tag:20s} {len(runs):2d}  "
+        print(f"{tag:22s} {len(runs):2d}  "
               f"{fmt(v[0])} {fmt(v[1])} {fmt(v[2])} {fmt(v[3])}  "
               f"{fmt(viou)}  {fmt(p4)} {fmt(tw)} {fmt(mlin)} {fmt(mdec)}")
 
@@ -95,7 +96,7 @@ def main() -> None:
     all_runs = latest_runs("test/vrmse/dfun", "probe/vapor_frac")
     entries = []
     for (group, name), runs in all_runs.items():
-        if group == "vit_ablation":
+        if group in {"vit_ablation", "vit_recon"}:
             continue
         family, text = label_main(group, name, runs[0])
         comp = round(runs[0].config["model/compression"])
@@ -104,7 +105,8 @@ def main() -> None:
 
     print_recon(entries)
     print_probe(entries)
-    print_ablations(all_runs)
+    print_group(all_runs, "vit_ablation", "ViTAE 64x ablations (Wave 1, test)")
+    print_group(all_runs, "vit_recon", "ViTAE 64x max-recon sweep (Wave 2, test)")
 
 
 if __name__ == "__main__":

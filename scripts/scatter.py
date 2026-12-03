@@ -40,7 +40,7 @@ def load() -> list[dict]:
     """One row per (experiment, model): seed mean and std of each score, latest job only."""
     rows = []
     for (group, name), runs in latest_runs("probe/vapor_frac", "test/vrmse/dfun").items():
-        if group == "vit_ablation":
+        if group in {"vit_ablation", "vit_recon"}:
             continue
         family = group if group in FAMILIES else name.split("-")[0]
         loss = runs[0].config["model"]["loss"] or {}
@@ -123,13 +123,12 @@ def legend(ax, **kw) -> None:
     ax.legend([handles[i] for i in order], [labels[i] for i in order], frameon=False, **kw)
 
 
-def log_err_axis(ax) -> None:
+def log_err_axis(ax, ticks=(0.05, 0.1, 0.2, 0.3, 0.5, 1.0, 2.0)) -> None:
     ax.set_xscale("log")
-    ax.set_xticks([0.05, 0.1, 0.2, 0.3, 0.5, 1.0, 2.0],
-                  ["0.05", "0.1", "0.2", "0.3", "0.5", "1.0", "2.0"])
+    ax.set_xticks(ticks, [f"{t:g}" for t in ticks])
     ax.minorticks_off()
-    ax.set_xlabel("reconstruction error: test VRMSE, mean of 4 fields (log, lower is better)")
-    ax.set_ylabel("linear readout: ridge probe R², mean of 4 targets")
+    ax.set_xlabel("test reconstruction VRMSE, mean of 4 fields (log, ↓)")
+    ax.set_ylabel("linear readout: mean ridge probe R² (↑)")
 
 
 def spearman(rows: list[dict]) -> tuple[float, int]:
@@ -152,26 +151,58 @@ def all_ratios(rows: list[dict]) -> None:
     fig.savefig("figures/scatter.png", dpi=200)
 
 
+def training_arrows(ax, rows: list[dict], x: str, y: str) -> None:
+    """Dashed arrows from each untrained encoder to its trained counterpart, showing what training moves."""
+    by_family = {r["family"]: r for r in rows if not r["beta"]}
+    for src, dst in [("conv_ae_random", "convae"), ("vit_ae_random", "vitae")]:
+        if src in by_family and dst in by_family:
+            a, b = by_family[src], by_family[dst]
+            color = FAMILIES[dst][1]
+            ax.annotate("", xy=(b[x], b[y]), xytext=(a[x], a[y]), zorder=1,
+                        arrowprops={"arrowstyle": "-|>,head_length=0.55,head_width=0.3",
+                                    "color": color, "lw": 1.4, "ls": "--", "alpha": 0.55,
+                                    "shrinkA": 9, "shrinkB": 10})
+
+
 def at_64x(rows: list[dict]) -> None:
     rows = [r for r in rows if r["compression"] == 64]
     rho, n = spearman(rows)
-    fig, (a, b) = plt.subplots(1, 2, figsize=(12, 5), layout="constrained", facecolor=SURFACE)
+    fig, (a, b) = plt.subplots(1, 2, figsize=(12, 4.9), layout="constrained", facecolor=SURFACE)
     for ax in (a, b):
         style(ax)
 
+    training_arrows(a, rows, "err", "probe")
     points(a, rows, "err", "probe")
-    log_err_axis(a)
+    log_err_axis(a, ticks=(0.15, 0.2, 0.3, 0.5, 1.0, 2.0))
+    a.set_xlim(0.135, 2.1)
+    a.text(0.98, 0.96, "dashed arrows: untrained → trained", transform=a.transAxes,
+           va="top", ha="right", fontsize=9, color=MUTED, style="italic")
     a.set_title(f"(a) Better reconstruction, not better readout (ρ={rho:+.2f}, n={n})",
-                loc="left", fontsize=12)
+                loc="left", fontsize=11.5)
 
+    training_arrows(b, rows, "map_dec", "map")
     points(b, rows, "map_dec", "map")
-    b.set_xlabel("vapor map IoU, read by the model's own decoder")
-    b.set_ylabel("vapor map IoU, read linearly off the latent")
-    b.set_title("(b) Vapor map: read by the decoder vs read linearly", loc="left", fontsize=12)
-    legend(b, loc="lower right")
+    b.set_xlabel("decoder vapor-map IoU (↑)")
+    b.set_ylabel("linear probe vapor-map IoU (↑)")
+    b.set_title("(b) 32×32 vapor map: nonlinear decoder vs. linear probe",
+                loc="left", fontsize=11.5)
+
+    handles, labels = b.get_legend_handles_labels()
+    names = [f[0] for f in FAMILIES.values()]
+    order = sorted(range(len(labels)), key=lambda i: names.index(labels[i]))
+    fig.legend([handles[i] for i in order], [labels[i] for i in order],
+               loc="outside lower center", ncol=len(order), frameon=False,
+               columnspacing=1.1, handletextpad=0.3, fontsize=10)
     freeze_layout(fig)
-    for ax, x, y in [(a, "err", "probe"), (b, "map_dec", "map")]:
-        annotate(ax, rows, x, y, [label(r) for r in rows])
+
+    # Compact labels in (a) so coincident ViT variants do not stretch across the plot.
+    notes_a = [
+        "ViTAE & ViTVAE\n(β = 0, 0.01, 0.1)" if r["family"] == "vitae"
+        else (None if r["family"] == "vitvae" else label(r))
+        for r in rows
+    ]
+    annotate(a, rows, "err", "probe", notes_a)
+    annotate(b, rows, "map_dec", "map", [label(r) for r in rows])
     fig.savefig("figures/scatter64.png", dpi=200)
 
 

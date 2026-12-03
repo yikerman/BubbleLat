@@ -36,6 +36,18 @@ class L1(nn.Module):
         return {"loss": (w * per_field).sum() / w.sum()}
 
 
+class L1MSE(nn.Module):
+    """MSE plus L1 on normalized fields (sharpens interfaces/velocities without L1's thermal bias)."""
+
+    def __init__(self, l1_weight: float = 0.5, weights: list[float] | None = None):
+        super().__init__()
+        self.l1_weight, self.mse, self.l1 = l1_weight, MSE(weights), L1(weights)
+
+    def forward(self, out: dict, x: torch.Tensor) -> dict[str, torch.Tensor]:
+        mse, l1 = self.mse(out, x)["loss"], self.l1(out, x)["loss"]
+        return {"loss": mse + self.l1_weight * l1, "mse": mse, "l1": l1}
+
+
 class GradMSE(nn.Module):
     """MSE plus finite-difference spatial gradient MSE (sharpens interfaces and boundary layers)."""
 
