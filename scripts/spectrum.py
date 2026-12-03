@@ -11,14 +11,18 @@ import sys
 
 import matplotlib.pyplot as plt
 import numpy as np
+from scatter import BASE, CNN, GRID, INK, MUTED, SURFACE, VIT
 
 from bubblelat.runs import latest_runs
 
 FIELDS = ["dfun", "temperature", "velx", "vely"]
-# Three hues, and a line style each so the families stay apart without color.
-FAMILIES = {"downsample": ("Downsample", "#2a78d6", "--"), "pod": ("POD", "#eb6834", "-."),
-            "convae": ("ConvAE", "#1baf7a", "-")}
-INK, MUTED, GRID, SURFACE = "#0b0b0b", "#898781", "#e1e0d9", "#fcfcfb"
+# Same 3-hue palette as scatter.py / cost.py, plus distinct line styles for grayscale clarity.
+FAMILIES = {
+    "downsample": ("Downsample", BASE, ":"),
+    "pod": ("POD", BASE, "-."),
+    "convae": ("ConvAE", CNN, "-"),
+    "vitae": ("ViTAE", VIT, "-"),
+}
 
 
 def main() -> None:
@@ -28,8 +32,14 @@ def main() -> None:
         family = name.split("-")[0]
         if group in {"conv_ae_random", "vit_ae_random", "vit_ablation"} or family not in FAMILIES:
             continue
-        ratio = [np.sqrt(np.array(r.summary[f"spectrum.{f}.error"]) / np.array(r.summary[f"spectrum.{f}.target"]))
-                 for r in runs for f in fields]
+        ratio = [
+            np.sqrt(
+                np.array(r.summary[f"spectrum.{f}.error"])
+                / np.array(r.summary[f"spectrum.{f}.target"])
+            )
+            for r in runs
+            for f in fields
+        ]
         curves[round(runs[0].config["model/compression"]), family] = np.mean(ratio, axis=0)
 
     ratios = sorted({c for c, _ in curves})
@@ -55,7 +65,13 @@ def main() -> None:
         ax.spines[["top", "right"]].set_visible(False)
     axes[0, 0].set_ylabel("relative error at that scale")
     axes[0, 0].set_yticks([0.01, 0.03, 0.1, 0.3, 1.0], ["0.01", "0.03", "0.1", "0.3", "1.0"])
-    axes[0, -1].legend(frameon=False, loc="lower right")
+    handles, labels = [], []
+    for ax in axes[0]:
+        for h, lbl in zip(*ax.get_legend_handles_labels()):
+            if lbl not in labels:
+                handles.append(h)
+                labels.append(lbl)
+    axes[0, -1].legend(handles, labels, frameon=False, loc="lower right")
     what = "mean of 4 fields" if fields == FIELDS else ", ".join(fields)
     fig.suptitle(f"Reconstruction error by scale ({what}); 1.0 = that scale is lost",
                  x=0.01, ha="left", fontsize=11)

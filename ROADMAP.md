@@ -18,31 +18,23 @@ representation score, and the Spearman rank correlation between the two.
 - [x] Test drive on HPC3 (`scripts/conv_ae_smoke.slurm`), reading HDF5 directly: works, but I/O-bound
 - [x] Build the 128×128 float32 cache from the WebDataset shards (`scripts/build_cache.slurm`): built Nov 3, 94 runs; the shards have since been removed
 - [x] Rerun the test drive on the cache (job 59524756, Nov 12)
-- [x] Baselines at 2–3 compression ratios: Downsample, POD, ConvAE, β-VAE on the ConvAE backbone
-- [x] Reconstruction metrics: VRMSE per field; spectral error by wavenumber band; vapor IoU and fraction
-- [x] Latent dump (`predict`) for every model, plus ridge probes with POD and random-encoder controls
-- [ ] Slides: baselines, the first reconstruction-vs-probe scatter, the revised plan
+- [x] Baselines at 4×–256× compression: Downsample, POD, ConvAE (3 seeds each, cosine LR)
+- [x] Reconstruction metrics: VRMSE per field; spectral error by wavenumber band & radial curve; vapor IoU and fraction
+- [x] Latent dump (`predict`) for every model, plus ridge readout probes with POD and random-encoder controls
+- [x] Check-in slides (`slides/checkin.tex`): setup, baselines, first scatter, spectrum, next steps
 
-### 2. Final (Dec 8 / Dec 11): ablations and representation
-- Ablations on FC-72: compression ratio, β, loss. 3 seeds for the final pick.
-- Attention backbone: a small ViT autoencoder (patchify, transformer blocks from `timm`, linear
-  decode) at the ConvAE latent sizes, as the second architecture family.
-- LN2 and R515B for generalization; cross-fluid transfer (fit the probe on FC-72, test on LN2).
-- Representation metrics, cheapest first:
-  - **Readout (trivial probes):** ridge (linear only: the decoder is the nonlinear readout), predicting fluid, wall temperature,
-    vapor fraction, heater heat flux / Nusselt number, interface length and bubble count.
-    Controls: POD at the same latent size, a random-init encoder, shuffled labels. For spatial
-    latents, add a 1×1-conv probe that predicts the vapor mask.
-  - **Geometry (no labels):** TwoNN intrinsic dimension, RankMe, VAE active units, kNN
-    trustworthiness, CKA between models. Temporal interpolation: decode (z_t + z_{t+2})/2 and
-    compare it with x_{t+1}, against pixel-space interpolation.
-  - **Usefulness:** the same small latent stepper on each frozen latent (linear least squares,
-    then MLP + pushforward); score rollout error, stable rollout length and heat-flux statistics.
-- Cost: training GPU-hours, peak memory, encode/decode latency (a column in the tables, not its own analysis).
+### 2. Final (Dec 8 / Dec 11): architecture comparison, ablations, and diffusability
+- [x] Attention backbone: `ViTAE` and `ViTVAE` ($\beta \in \{0.01, 0.1\}$) at 64× compression (`scripts/vit_vae.slurm`), plus untrained `ViTAE` control (`scripts/vit_ae_random.slurm`)
+- [x] Spatial vapor-map probe (`mask_probe`: 32×32 linear readout vs. decoder IoU) and persistent latents (`scripts/reprobe.slurm`)
+- [x] Performance / cost benchmark at 64×: parameters, FLOPs, peak training memory, throughput (`scripts/cost.py`, `figures/cost.png`)
+- [x] Main 64× scatter figure (`scripts/scatter.py`, `figures/scatter64.png`) and report skeleton (`paper/main.tex`)
+- [ ] **ViTAE 64× ablations** (`scripts/vit_ablation.slurm`, job 60254481): SDF transforms (`clamp:1`, `tanh:0.5`, `tanh:0.25`), field subsets (`dfun`, `dfun+T`), and losses (`L1`, weighted `MSE`, `GradMSE`, `SpectralMSE`)
+- [ ] **Diffusability / latent quality** on ViT (and frozen 64× latents): label-free geometry (TwoNN intrinsic dimension, RankMe), latent spectral content / downsampling sensitivity (Skorokhodov et al. 2025), and/or downstream latent diffusion / bottleneck regularization (Rozet et al. 2025 saturation, asymmetric setups)
+- [ ] **Deliverables**: final presentation slides (Dec 8), 6-page report (`paper/main.tex`) and reproducible `README.md` (Dec 11)
 
-### 3. Stretch
-MDL probes, decoder-Jacobian (pullback) geodesics, left-right flip equivariance of the latent,
-sparse/disentanglement analysis, temporal models.
+### 3. Stretch / Future work
+Cross-fluid probe transfer (fit on FC-72, test on LN2), temporal interpolation & latent steppers,
+MDL probes, decoder-Jacobian (pullback) geodesics, left-right flip equivariance, temporal models.
 
 ## Protocol (lecture 10 checklist)
 - Split by run (`split_runs`), and label results as interpolation (held-out interior wall

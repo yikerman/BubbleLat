@@ -121,43 +121,45 @@ equal budget, scored by sample statistics against held-out runs \citep{rozet2025
 \section{Results}
 
 \subsection{Reconstruction}
-\Cref{tab:recon} lists the test VRMSE per field. Learned models beat both baselines at every ratio
-on every field, and ConvAE error grows by $1.6$--$2\times$ per factor of four in compression. At
-$64\times$ the transformer has the lowest error on every field, most clearly on the signed
-distance (0.077 against 0.109). The Gaussian latent costs nothing in reconstruction at
-$\beta=0.01$ and little at $\beta=0.1$.
+\Cref{tab:recon} lists the test VRMSE per field along with vapor-mask IoU and mean spectral-band
+errors. Learned models beat both baselines at every ratio on mean VRMSE, and ConvAE error grows by
+$1.6$--$2\times$ per factor of four in compression. At $64\times$ the transformer has the lowest
+error on every field---most clearly on the signed distance (0.077 against 0.109), pushing
+vapor-mask IoU from 0.625 to 0.710---and beats ConvAE across all three wavenumber bands (low 0.041
+vs.\ 0.050, mid 0.174 vs.\ 0.208, high 0.534 vs.\ 0.551; POD still edges both out on the lowest
+wavenumbers at 0.036). The Gaussian latent costs nothing in reconstruction at $\beta=0.01$ and little
+at $\beta=0.1$.
 
 \begin{table}[t]
 \centering\small
-\caption{Test VRMSE per field (lower is better), mean over seeds; seed standard deviations are at
-most 0.004. Downsample and POD are deterministic.}
+\caption{Test reconstruction metrics in physical units: per-field and mean VRMSE (lower is better),
+vapor-mask IoU ($\texttt{dfun}>0$, higher is better), and mean spectral-band error (low/mid/high,
+lower is better). Seed means; VRMSE stds are at most 0.004. Downsample and POD are deterministic.}
 \label{tab:recon}
-\begin{tabular}{llrrrrr}
+\begin{tabular}{llrrrrrcrrr}
 \toprule
-Ratio & Model & \texttt{dfun} & temperature & $u$ & $v$ & mean \\
+Ratio & Model & \texttt{dfun} & temp. & $u$ & $v$ & mean & IoU & low & mid & high \\
 \midrule
-$4\times$   & Downsample & 0.042 & 0.368 & 0.188 & 0.168 & 0.192 \\
-            & ConvAE     & 0.038 & 0.078 & 0.061 & 0.057 & 0.059 \\
+$4\times$   & Downsample & 0.042 & 0.368 & 0.188 & 0.168 & 0.192 & \textbf{0.818} & \textbf{0.005} & 0.047 & 0.574 \\
+            & ConvAE     & \textbf{0.038} & \textbf{0.078} & \textbf{0.061} & \textbf{0.057} & \textbf{0.059} & 0.766 & 0.011 & \textbf{0.030} & \textbf{0.188} \\
 \midrule
-$16\times$  & Downsample & 0.092 & 0.585 & 0.330 & 0.296 & 0.326 \\
-            & POD        & 0.080 & 0.181 & 0.156 & 0.143 & 0.140 \\
-            & ConvAE     & 0.063 & 0.166 & 0.131 & 0.119 & 0.120 \\
+$16\times$  & Downsample & 0.092 & 0.585 & 0.330 & 0.296 & 0.326 & 0.660 & 0.022 & 0.207 & 0.956 \\
+            & POD        & 0.080 & 0.181 & 0.156 & 0.143 & 0.140 & 0.660 & \textbf{0.011} & 0.096 & 0.411 \\
+            & ConvAE     & \textbf{0.063} & \textbf{0.166} & \textbf{0.131} & \textbf{0.119} & \textbf{0.120} & \textbf{0.699} & 0.021 & \textbf{0.073} & \textbf{0.355} \\
 \midrule
-$64\times$  & Downsample & 0.180 & 0.758 & 0.485 & 0.440 & 0.466 \\
-            & POD        & 0.147 & 0.299 & 0.277 & 0.250 & 0.243 \\
-            & ConvAE     & 0.109 & 0.276 & 0.238 & 0.212 & 0.209 \\
-            & ViTAE      & \textbf{0.077} & 0.254 & 0.232 & 0.202 & 0.191 \\
-            & ViTVAE $\beta=0.01$ & \textbf{0.077} & \textbf{0.250} & \textbf{0.230} & \textbf{0.200} & \textbf{0.189} \\
-            & ViTVAE $\beta=0.1$ & 0.082 & 0.258 & 0.234 & 0.205 & 0.195 \\
+$64\times$  & Downsample & 0.180 & 0.758 & 0.485 & 0.440 & 0.466 & 0.411 & 0.081 & 0.597 & 1.068 \\
+            & POD        & 0.147 & 0.299 & 0.277 & 0.250 & 0.243 & 0.478 & \textbf{0.036} & 0.272 & 0.622 \\
+            & ConvAE     & 0.109 & 0.276 & 0.238 & 0.212 & 0.209 & 0.625 & 0.050 & 0.208 & 0.551 \\
+            & ViTAE      & \textbf{0.077} & 0.254 & 0.232 & 0.202 & 0.191 & 0.710 & 0.041 & 0.174 & 0.534 \\
+            & ViTVAE $\beta=0.01$ & \textbf{0.077} & \textbf{0.250} & \textbf{0.230} & \textbf{0.200} & \textbf{0.189} & \textbf{0.714} & 0.041 & \textbf{0.171} & \textbf{0.531} \\
+            & ViTVAE $\beta=0.1$ & 0.082 & 0.258 & 0.234 & 0.205 & 0.195 & 0.705 & 0.046 & 0.181 & 0.539 \\
 \midrule
-$256\times$ & Downsample & 0.331 & 0.865 & 0.648 & 0.602 & 0.612 \\
-            & POD        & 0.269 & 0.466 & 0.435 & 0.394 & 0.391 \\
-            & ConvAE     & 0.200 & 0.393 & 0.391 & 0.346 & 0.333 \\
+$256\times$ & Downsample & 0.331 & 0.865 & 0.648 & 0.602 & 0.612 & 0.108 & 0.258 & 0.917 & 1.058 \\
+            & POD        & 0.269 & 0.466 & 0.435 & 0.394 & 0.391 & 0.295 & 0.155 & 0.552 & 0.690 \\
+            & ConvAE     & \textbf{0.200} & \textbf{0.393} & \textbf{0.391} & \textbf{0.346} & \textbf{0.333} & \textbf{0.487} & \textbf{0.116} & \textbf{0.451} & \textbf{0.655} \\
 \bottomrule
 \end{tabular}
 \end{table}
-
-\todo{spectral bands and vapor-mask IoU; ConvVAE with the cosine schedule, or drop it.}
 
 \subsection{Performance}
 \Cref{fig:cost} compares the cost of the $64\times$ models. The ViTAE has $8\times$ the
@@ -225,11 +227,12 @@ ViTVAE $\beta=0.1$  & 0.855 & 0.899 & 0.696 & 0.548 & 0.687 & 0.299 & 0.711 \\
 \subsection{Latent quality: diffusability}
 \todo{results.}
 
-\subsection{Ablations: input fields and loss}
-\todo{Planned, ViTAE at $64\times$, one seed each: dfun-weighted MSE; MSE plus a gradient loss;
-input dfun and temperature only (2 latent channels); dfun only (1 latent channel). Question:
-does the readout gap come from what the model sees or what the loss rewards, rather than from the
-architecture?}
+\subsection{Ablations: SDF representation, input fields, and loss}
+\todo{Running on HPC3 (job 60254481), ViTAE at $64\times$, one seed each: SDF transforms
+(\texttt{clamp(dfun, -1, 1)}, \texttt{tanh(dfun/0.5)}, \texttt{tanh(dfun/0.25)}); symmetric field
+subsets (\texttt{dfun} only with 1 latent channel, \texttt{dfun+T} with 2 latent channels); losses
+(L1, \texttt{dfun}-weighted MSE \texttt{[4,1,1,1]}, temperature-weighted MSE \texttt{[1,4,1,1]},
+MSE + spatial gradient MSE, MSE + complex Fourier L1).}
 
 \section{Discussion}
 \todo{What the reversal means for choosing an autoencoder for latent emulation; whether linear
