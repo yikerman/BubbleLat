@@ -96,7 +96,7 @@ def main() -> None:
     all_runs = latest_runs("test/vrmse/dfun", "probe/vapor_frac")
     entries = []
     for (group, name), runs in all_runs.items():
-        if group in {"vit_ablation", "vit_recon"}:
+        if group in {"vit_ablation", "vit_recon", "vit_p16"}:
             continue
         family, text = label_main(group, name, runs[0])
         comp = round(runs[0].config["model/compression"])
@@ -107,6 +107,7 @@ def main() -> None:
     print_probe(entries)
     print_group(all_runs, "vit_ablation", "ViTAE 64x ablations (Wave 1, test)")
     print_group(all_runs, "vit_recon", "ViTAE 64x max-recon sweep (Wave 2, test)")
+    print_group(all_runs, "vit_p16", "ViTAE 64x p16/p32/scale sweep (Wave 3, test)")
 
 
 if __name__ == "__main__":
