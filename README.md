@@ -10,7 +10,7 @@ physical-unit reconstruction, and latent quality (linear readout and diffusabili
 | `bubblelat/cache.py` | builds the 128×128 cache: one `(T, C, H, W)` float32 `.npy` + `.json` per run, from HDF5 or WDS |
 | `bubblelat/data.py` | memory-mapped cache reader, fixed split by wall temperature, optional `dfun_transform`, standardization |
 | `bubblelat/models.py` | `Autoencoder` interface (`encode`, `decode`), `Downsample`, `POD`, `ConvAE`, `ConvVAE`, `ViTAE`, `ViTVAE` |
-| `bubblelat/losses.py` | `MSE`, `L1`, `GradMSE`, `SpectralMSE`, `BetaVAE` (each returns a dict with `"loss"`) |
+| `bubblelat/losses.py` | `MSE`, `L1`, `L1MSE`, `GradMSE`, `FocalFreqGradMSE`, `VRMSECombo`, `SpectralMSE`, `BetaVAE` |
 | `bubblelat/metrics.py` | physical-unit MAE, RMSE, VRMSE, radial power spectrum & wavenumber-band error, vapor-mask IoU/fraction |
 | `bubblelat/module.py` | Lightning module: training (AdamW + cosine decay), val/test metrics, sample images, latent dump |
 | `bubblelat/probe.py` | per-frame labels, ridge readout probes (4 scalars + fluid), and 32×32 spatial vapor-map probe |
@@ -18,7 +18,7 @@ physical-unit reconstruction, and latent quality (linear readout and diffusabili
 | `bubblelat/cli.py` | `bubblelat` LightningCLI entry point and automatic wandb run naming |
 | `configs/` | `base.yaml` (shared trainer/data), `hpc3.yaml` (cluster overrides), `configs/model/*.yaml` |
 | `scripts/*.slurm` | Slurm jobs on HPC3 (`common.sh` provides `evaluate`, `fit_test`, `probe`) |
-| `scripts/{scatter,spectrum,cost,tables}.py` | reproduce paper figures (`figures/*.png`) and result tables from wandb |
+| `scripts/{scatter,spectrum,spectrum_vits,cost,ablation,recon_vis,tables}.py` | reproduce paper figures (`figures/*.png`) and result tables from wandb & checkpoints |
 | `paper/` | report (`paper/main.tex`, `paper/refs.bib`) |
 
 ## Setup & local smoke test
@@ -60,8 +60,11 @@ sbatch scripts/vit_vae.slurm
 sbatch scripts/conv_ae_random.slurm
 sbatch scripts/vit_ae_random.slurm
 
-# 64x ViTAE ablations (SDF transforms, field subsets, losses)
+# 64x ViTAE ablations: Wave 1 (SDF/fields/losses), Wave 2 (max-recon), Wave 3 (p16/p32/scale), Wave 4 (high-freq/temp)
 sbatch scripts/vit_ablation.slurm
+sbatch scripts/vit_recon.slurm
+sbatch scripts/vit_p16.slurm
+sbatch scripts/vit_highfreq.slurm
 
 # Re-probe saved 64x checkpoints and refresh persistent latents
 sbatch scripts/reprobe.slurm
@@ -72,8 +75,11 @@ Generate all figures and tables from the finished wandb runs (and local GPU for 
 ```bash
 uv run python scripts/scatter.py      # figures/scatter.png, figures/scatter64.png
 uv run python scripts/spectrum.py     # figures/spectrum.png (pass field names e.g. `dfun` for single-field)
+uv run python scripts/spectrum_vits.py # figures/spectrum_vits.png (64x per-field Stage 1 vs Stage 2 ViT-S)
 uv run python scripts/cost.py         # figures/cost.png
-uv run python scripts/tables.py       # full recon, spectral, vapor IoU, probe, and ablation tables
+uv run python scripts/ablation.py     # figures/ablation.png
+uv run python scripts/recon_vis.py    # figures/recon.png, figures/recon_subcooled.png (from 64x ckpts)
+uv run python scripts/tables.py       # full recon, spectral, vapor IoU, probe, and Wave 1-3 tables
 ```
 
 ## Extending

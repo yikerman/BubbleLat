@@ -4,6 +4,7 @@ To add a model, subclass `Autoencoder` and implement `encode` and `decode`. Anyt
 extra a loss needs (for a VAE, mu and logvar) goes in the dict that `forward` returns.
 """
 
+import math
 from collections.abc import Callable
 
 import torch
@@ -140,10 +141,36 @@ def from_tokens(t: torch.Tensor, grid: torch.Size) -> torch.Tensor:
     return t.transpose(1, 2).unflatten(2, grid)  # (B, h*w, D) -> (B, D, h, w)
 
 
+class PixelShuffleUp(nn.Module):
+    """DC-AE style 2x upsample: residual conv + PixelShuffle with zero-param channel-to-space skip."""
+
+    def __init__(self, c_in: int, c_out: int):
+        super().__init__()
+        if (c_out * 4) % c_in != 0:
+            raise ValueError(f"PixelShuffleUp requires (4*c_out) % c_in == 0, got {c_in}->{c_out}")
+        groups = min(16, c_out)
+        while c_out % groups:
+            groups //= 2
+        self.main = nn.Sequential(
+            nn.Conv2d(c_in, c_out * 4, 3, padding=1),
+            nn.PixelShuffle(2),
+            nn.GroupNorm(groups, c_out),
+            nn.GELU(),
+            nn.Conv2d(c_out, c_out, 3, padding=1),
+        )
+        self.skip_repeat = (c_out * 4) // c_in
+        self.shuffle = nn.PixelShuffle(2)
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        skip = self.shuffle(x.repeat_interleave(self.skip_repeat, dim=1))
+        return skip + self.main(x)
+
+
 class ViTAE(Autoencoder):
     """Vision transformer autoencoder: MAE (He et al. 2022) without the masking. The encoder embeds
     `patch_size` patches, runs `depth` pre-norm transformer blocks and projects each token to
-    `latent_channels`; the decoder mirrors it and ends in a linear map back to the patch pixels.
+    `latent_channels`; the decoder mirrors it and ends in a linear map back to the patch pixels
+    (or, with `pixelshuffle=True`, a multi-stage DC-AE style PixelShuffle residual upsampler).
 
     The latent is spatial, (latent_channels, H/p, W/p), the same shape as a ConvAE with log2(p)
     pooling levels, so the two families compare at equal latent size and the spatial probes read
@@ -151,7 +178,8 @@ class ViTAE(Autoencoder):
     """
 
     def __init__(self, in_channels: int = 4, patch_size: int = 8, latent_channels: int = 4,
-                 dim: int = 192, depth: int = 4, heads: int = 3, refine: bool = False):
+                 dim: int = 192, depth: int = 4, heads: int = 3, refine: bool = False,
+                 pixelshuffle: bool = False):
         super().__init__()
         self.patch_size = patch_size
         self.patch_embed = nn.Conv2d(in_channels, dim, patch_size, stride=patch_size)
@@ -159,9 +187,25 @@ class ViTAE(Autoencoder):
                                      nn.LayerNorm(dim),
                                      nn.Linear(dim, self.latent_moments * latent_channels))
         self.latent_embed = nn.Linear(latent_channels, dim)
-        self.decoder = nn.Sequential(*[Block(dim, heads, qkv_bias=True) for _ in range(depth)],
-                                     nn.LayerNorm(dim),
-                                     nn.Linear(dim, in_channels * patch_size ** 2))
+        dec_blocks = [*[Block(dim, heads, qkv_bias=True) for _ in range(depth)], nn.LayerNorm(dim)]
+        if pixelshuffle:
+            steps = round(math.log2(patch_size))
+            if 2 ** steps != patch_size:
+                raise ValueError(f"pixelshuffle requires power-of-2 patch_size, got {patch_size}")
+            self.decoder = nn.Sequential(*dec_blocks)
+            ups, c = [], dim
+            for _ in range(steps):
+                c_next = max(c // 2, 16)
+                ups.append(PixelShuffleUp(c, c_next))
+                c = c_next
+            groups = min(16, c)
+            while c % groups:
+                groups //= 2
+            self.upsample = nn.Sequential(*ups, nn.GroupNorm(groups, c), nn.GELU(),
+                                          nn.Conv2d(c, in_channels, 3, padding=1))
+        else:
+            self.decoder = nn.Sequential(*dec_blocks, nn.Linear(dim, in_channels * patch_size ** 2))
+            self.upsample = None
         if refine:
             # Tiny zero-initialized residual conv head to smooth cross-patch boundary seams.
             last = nn.Conv2d(32, in_channels, 3, padding=1)
@@ -183,7 +227,10 @@ class ViTAE(Autoencoder):
     def decode(self, z):
         t = self.latent_embed(to_tokens(z))
         t = self.decoder(t + self.pos_embed(z.shape[2:], t))
-        xhat = F.pixel_shuffle(from_tokens(t, z.shape[2:]), self.patch_size)
+        if self.upsample is not None:
+            xhat = self.upsample(from_tokens(t, z.shape[2:]))
+        else:
+            xhat = F.pixel_shuffle(from_tokens(t, z.shape[2:]), self.patch_size)
         return xhat + self.refine(xhat) if self.refine is not None else xhat
 
 

@@ -30,7 +30,8 @@ def main() -> None:
     curves = {}  # (compression, family) -> relative error per shell, mean of seeds and fields
     for (group, name), runs in latest_runs("spectrum.dfun.error", "test/vrmse/dfun").items():
         family = name.split("-")[0]
-        if group in {"conv_ae_random", "vit_ae_random", "vit_ablation", "vit_recon", "vit_p16"} or family not in FAMILIES:
+        if group in {"conv_ae_random", "vit_ae_random", "vit_ablation", "vit_recon", "vit_p16", "vit_highfreq"} \
+                or family not in FAMILIES:
             continue
         ratio = [
             np.sqrt(

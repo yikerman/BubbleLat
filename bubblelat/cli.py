@@ -47,6 +47,8 @@ class CLI(LightningCLI):
             parts = [_short(cfg.model.model), _short(cfg.model.loss)]
             if cfg.data.dfun_transform:
                 parts.append(f"dfun_{cfg.data.dfun_transform.replace(':', '')}")
+            if cfg.data.temp_transform:
+                parts.append(f"temp_{cfg.data.temp_transform.replace(':', '')}")
             logger.init_args.name = "-".join(p for p in parts if p)
         logger.init_args.job_type = self.subcommand
 

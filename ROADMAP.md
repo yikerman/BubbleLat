@@ -28,8 +28,9 @@ representation score, and the Spearman rank correlation between the two.
 - [x] Spatial vapor-map probe (`mask_probe`: 32×32 linear readout vs. decoder IoU) and persistent latents (`scripts/reprobe.slurm`)
 - [x] Performance / cost benchmark at 64×: parameters, FLOPs, peak training memory, throughput (`scripts/cost.py`, `figures/cost.png`)
 - [x] Main 64× scatter figure (`scripts/scatter.py`, `figures/scatter64.png`) and report skeleton (`paper/main.tex`)
-- [ ] **ViTAE 64× ablations** (`scripts/vit_ablation.slurm`, job 60254481): SDF transforms (`clamp:1`, `tanh:0.5`, `tanh:0.25`), field subsets (`dfun`, `dfun+T`), and losses (`L1`, weighted `MSE`, `GradMSE`, `SpectralMSE`)
-- [ ] **Diffusability / latent quality** on ViT (and frozen 64× latents): label-free geometry (TwoNN intrinsic dimension, RankMe), latent spectral content / downsampling sensitivity (Skorokhodov et al. 2025), and/or downstream latent diffusion / bottleneck regularization (Rozet et al. 2025 saturation, asymmetric setups)
+- [x] **ViTAE 64× ablations** (Waves 1–3: `scripts/vit_ablation.slurm`, `scripts/vit_recon.slurm`, `scripts/vit_p16.slurm`): SDF transforms (`clamp:1`, `tanh:0.5`, `tanh:0.25`), field subsets (`dfun`, `dfun+T`), losses (`L1`, weighted `MSE`, `GradMSE`, `L1MSE`, `SpectralMSE`), latent shapes `(1,32,32)`/`(4,16,16)`/`(16,8,8)`/`(64,4,4)`, and backbone scale (`ViT-Tiny`/`ViT-S`/`ViT-B`) — locked-in recon baseline: `ViT-S p16 + tanh:0.5 + GradMSE` (`T=0.212, u=0.189, v=0.173, vIoU=0.893, probe4=0.797`)
+- [ ] **Wave 4 high-frequency / temperature refinement** (`scripts/vit_highfreq.slurm`): DC-AE `PixelShuffle` decoder, `FocalFreqGradMSE`, `VRMSECombo` (`weights=[1,2,1,1]`), and invertible `temp_transform=asinh:0.05` on `ViT-S (16,8,8)`
+- [ ] **Diffusability / latent quality** on ViT (and frozen 64× latents): label-free geometry (TwoNN intrinsic dimension, RankMe), latent spectral roughness & decoder noise robustness (Skorokhodov et al. 2025), downstream latent diffusion (DiT), and bottleneck regularization (Rozet et al. 2025 saturation, mild KL, asymmetric setups)
 - [ ] **Deliverables**: final presentation slides (Dec 8), 6-page report (`paper/main.tex`) and reproducible `README.md` (Dec 11)
 
 ### 3. Stretch / Future work
