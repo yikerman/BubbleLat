@@ -166,31 +166,33 @@ def lowpass_2d(x: torch.Tensor, k: float) -> torch.Tensor:
     return torch.fft.irfft2(torch.fft.rfft2(x) * mask, s=(h, w))
 
 
-def _encode_batched(encode_fn: Callable[[torch.Tensor], torch.Tensor], x: torch.Tensor,
-                    batch_size: int, device: torch.device) -> torch.Tensor:
+def _encode_batched(encode_fn: Callable, x: torch.Tensor, batch_size: int,
+                    device: torch.device, phys: torch.Tensor | None = None) -> torch.Tensor:
     outs = []
     with torch.no_grad():
         for i in range(0, len(x), batch_size):
-            outs.append(encode_fn(x[i:i + batch_size].to(device)).flatten(1).cpu())
+            xb = x[i:i + batch_size].to(device)
+            zb = encode_fn(xb) if phys is None else encode_fn(xb, phys[i:i + batch_size].to(device))
+            outs.append(zb.flatten(1).cpu())
     return torch.cat(outs, dim=0)
 
 
-def spectral_sensitivity(encode_phys: Callable[[torch.Tensor], torch.Tensor],
-                         x_phys: torch.Tensor, ks: tuple[int, ...] = DEFAULT_KS,
-                         batch_size: int = 32,
-                         device: str | torch.device | None = None) -> dict[str, object]:
+def spectral_sensitivity(encode_phys: Callable, x_phys: torch.Tensor,
+                         ks: tuple[int, ...] = DEFAULT_KS, batch_size: int = 32,
+                         device: str | torch.device | None = None,
+                         phys: torch.Tensor | None = None) -> dict[str, object]:
     """Input-output frequency sensitivity eta(k) = E[||E(x) - E(F_k(x))||^2] / Var(E(x)).
 
     `encode_phys` maps physical run-unit frames (B, 4, H, W) to raw latent tensors.
     """
     dev = torch.device(device or ("cuda" if torch.cuda.is_available() else "cpu"))
-    z0 = _encode_batched(encode_phys, x_phys, batch_size, dev).double()
+    z0 = _encode_batched(encode_phys, x_phys, batch_size, dev, phys=phys).double()
     z_var = float((z0 - z0.mean(0)).pow(2).sum(1).mean().clamp(min=1e-12).item())
 
     eta = {}
     for k in ks:
         x_lp = lowpass_2d(x_phys.to(dev), float(k)).cpu()
-        zk = _encode_batched(encode_phys, x_lp, batch_size, dev).double()
+        zk = _encode_batched(encode_phys, x_lp, batch_size, dev, phys=phys).double()
         eta[int(k)] = float((z0 - zk).pow(2).sum(1).mean().item() / z_var)
     return {
         "eta_by_k": eta,
@@ -216,19 +218,21 @@ def _vrmse_against(pred: torch.Tensor, target: torch.Tensor,
     return float(per_field.mean().item()), [float(v) for v in per_field]
 
 
-def _decode_batched(decode_fn: Callable[[torch.Tensor], torch.Tensor], z: torch.Tensor,
-                    z_shape: tuple[int, ...], batch_size: int, device: torch.device) -> torch.Tensor:
+def _decode_batched(decode_fn: Callable, z: torch.Tensor, z_shape: tuple[int, ...],
+                    batch_size: int, device: torch.device,
+                    phys: torch.Tensor | None = None) -> torch.Tensor:
     outs = []
     with torch.no_grad():
         for i in range(0, len(z), batch_size):
             zb = z[i:i + batch_size].to(device).view(-1, *z_shape)
-            outs.append(decode_fn(zb).cpu())
+            xb = decode_fn(zb) if phys is None else decode_fn(zb, phys[i:i + batch_size].to(device))
+            outs.append(xb.cpu())
     return torch.cat(outs, dim=0)
 
 
 def decoder_robustness(
-    encode_phys: Callable[[torch.Tensor], torch.Tensor],
-    decode_phys: Callable[[torch.Tensor], torch.Tensor],
+    encode_phys: Callable,
+    decode_phys: Callable,
     x_phys: torch.Tensor,
     dfun_is_phase: bool,
     z_mean: torch.Tensor,
@@ -238,6 +242,7 @@ def decoder_robustness(
     cloud_t: np.ndarray | None = None,
     probe_run: np.ndarray | None = None,
     probe_t: np.ndarray | None = None,
+    phys: torch.Tensor | None = None,
     sigmas: tuple[float, ...] = DEFAULT_SIGMAS,
     n_noise_draws: int = 4,
     sigma_tan: float = 0.05,
@@ -255,14 +260,15 @@ def decoder_robustness(
     ref_var = gt_u.var(dim=(2, 3), unbiased=False)  # (N, 4)
 
     with torch.no_grad():
-        sample_z = encode_phys(x_phys[:1].to(dev))
+        p0 = None if phys is None else phys[:1].to(dev)
+        sample_z = encode_phys(x_phys[:1].to(dev)) if p0 is None else encode_phys(x_phys[:1].to(dev), p0)
     z_shape = tuple(sample_z.shape[1:])
-    z0 = _encode_batched(encode_phys, x_phys, batch_size, dev)  # (N, m)
+    z0 = _encode_batched(encode_phys, x_phys, batch_size, dev, phys=phys)  # (N, m)
     n, m = z0.shape
     mean_f = z_mean.to(dtype=torch.float32).flatten()
     sigma_norm = z_std * float(np.sqrt(m))
 
-    x0_u = unify_physical(_decode_batched(decode_phys, z0, z_shape, batch_size, dev), dfun_is_phase)
+    x0_u = unify_physical(_decode_batched(decode_phys, z0, z_shape, batch_size, dev, phys=phys), dfun_is_phase)
 
     # (a) Variance-preserving isotropic noise degradation curve
     gen = torch.Generator().manual_seed(seed)
@@ -280,7 +286,7 @@ def decoder_robustness(
             eps = torch.randn((n, m), generator=gen, dtype=torch.float32)
             z_sig = mean_f + alpha * (z0 - mean_f) + sig * z_std * eps
             xs_u = unify_physical(
-                _decode_batched(decode_phys, z_sig, z_shape, batch_size, dev), dfun_is_phase
+                _decode_batched(decode_phys, z_sig, z_shape, batch_size, dev, phys=phys), dfun_is_phase
             )
             vg, fg = _vrmse_against(xs_u, gt_u, ref_var)
             vs, _ = _vrmse_against(xs_u, x0_u, ref_var)
@@ -326,10 +332,12 @@ def decoder_robustness(
         u_norm = g_norm / g_norm.norm(dim=1, keepdim=True).clamp(min=1e-12)
 
         xt_u = unify_physical(
-            _decode_batched(decode_phys, z0 + step * u_tan, z_shape, batch_size, dev), dfun_is_phase
+            _decode_batched(decode_phys, z0 + step * u_tan, z_shape, batch_size, dev, phys=phys),
+            dfun_is_phase,
         )
         xn_u = unify_physical(
-            _decode_batched(decode_phys, z0 + step * u_norm, z_shape, batch_size, dev), dfun_is_phase
+            _decode_batched(decode_phys, z0 + step * u_norm, z_shape, batch_size, dev, phys=phys),
+            dfun_is_phase,
         )
         vt, _ = _vrmse_against(xt_u, x0_u, ref_var)
         vn, _ = _vrmse_against(xn_u, x0_u, ref_var)
@@ -366,9 +374,10 @@ def temporal_continuity(
     z_seq: torch.Tensor,
     z_std: float,
     x_seq: torch.Tensor | None = None,
-    decode_phys: Callable[[torch.Tensor], torch.Tensor] | None = None,
+    decode_phys: Callable | None = None,
     dfun_is_phase: bool = False,
     z_shape: tuple[int, ...] | None = None,
+    phys_seq: torch.Tensor | None = None,
     dts: tuple[int, ...] = DEFAULT_DTS,
     interp_dts: tuple[int, ...] = (2, 4, 8),
     batch_size: int = 32,
@@ -442,12 +451,13 @@ def temporal_continuity(
                 x_mid_gt = xu[:, idx + dt].flatten(0, 1)
                 ref_var = x_mid_gt.var(dim=(2, 3), unbiased=False)
 
+                p_mid = None if phys_seq is None else phys_seq[:, idx + dt].flatten(0, 1)
                 pred_lin = unify_physical(
-                    _decode_batched(decode_phys, z_mid_lin.flatten(1), z_shape, batch_size, dev),
+                    _decode_batched(decode_phys, z_mid_lin.flatten(1), z_shape, batch_size, dev, phys=p_mid),
                     dfun_is_phase,
                 )
                 pred_true = unify_physical(
-                    _decode_batched(decode_phys, z_mid_true.flatten(1), z_shape, batch_size, dev),
+                    _decode_batched(decode_phys, z_mid_true.flatten(1), z_shape, batch_size, dev, phys=p_mid),
                     dfun_is_phase,
                 )
                 v_lin, _ = _vrmse_against(pred_lin, x_mid_gt, ref_var)
@@ -468,23 +478,24 @@ def temporal_continuity(
 
 
 def shift_sensitivity(
-    encode_phys: Callable[[torch.Tensor], torch.Tensor],
+    encode_phys: Callable,
     x_phys: torch.Tensor,
     z_std: float,
     shifts: tuple[int, ...] = DEFAULT_SHIFTS,
     batch_size: int = 32,
     device: str | torch.device | None = None,
+    phys: torch.Tensor | None = None,
 ) -> dict[str, object]:
     """Normalized latent jump under small horizontal spatial shifts x -> roll(x, s) along width."""
     dev = torch.device(device or ("cuda" if torch.cuda.is_available() else "cpu"))
-    z0 = _encode_batched(encode_phys, x_phys, batch_size, dev).double()
+    z0 = _encode_batched(encode_phys, x_phys, batch_size, dev, phys=phys).double()
     m = z0.shape[1]
     denom = float(np.sqrt(2.0 * m) * max(z_std, 1e-12))
 
     by_shift = {}
     for s in shifts:
         xs = torch.roll(x_phys, shifts=int(s), dims=-1)
-        zs = _encode_batched(encode_phys, xs, batch_size, dev).double()
+        zs = _encode_batched(encode_phys, xs, batch_size, dev, phys=phys).double()
         by_shift[int(s)] = float((z0 - zs).pow(2).sum(-1).mean().sqrt().item() / denom)
     return {"shift_by_px": by_shift, "shift_1px": by_shift.get(1, float("nan")),
             "shift_4px": by_shift.get(4, float("nan"))}

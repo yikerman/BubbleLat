@@ -199,11 +199,154 @@ REGISTRY: dict[str, ModelSpec] = {
         color="#e63946",
         marker="v",
     ),
+    # Stage-3 follow-up: Asymmetric Heavy-Enc/Simple-Dec + RAE Noise + 10-D Fluid-Physics Conditioning
+    "asym_r32": ModelSpec(
+        key="asym_r32",
+        label="Asym (B8/T2) 32×",
+        family="asym_phys",
+        ratio=32,
+        latent_dim=2048,
+        cls=ViTAE,
+        kwargs={
+            "patch_size": 16, "latent_channels": 32,
+            "dim": 512, "depth": 8, "heads": 8,
+            "dec_dim": 192, "dec_depth": 2, "dec_heads": 3,
+        },
+        ckpt_globs=("outputs/bubblelat/*-asym_r32-s0/checkpoints/last.ckpt",),
+        dfun_transform="tanh:0.5",
+        color="#2563eb",
+        marker="s",
+    ),
+    "asym_r16": ModelSpec(
+        key="asym_r16",
+        label="Asym (B8/T2) 16×",
+        family="asym_phys",
+        ratio=16,
+        latent_dim=4096,
+        cls=ViTAE,
+        kwargs={
+            "patch_size": 16, "latent_channels": 64,
+            "dim": 512, "depth": 8, "heads": 8,
+            "dec_dim": 192, "dec_depth": 2, "dec_heads": 3,
+        },
+        ckpt_globs=("outputs/bubblelat/*-asym_r16-s0/checkpoints/last.ckpt",),
+        dfun_transform="tanh:0.5",
+        color="#2563eb",
+        marker="s",
+    ),
+    "asym_noise_r32": ModelSpec(
+        key="asym_noise_r32",
+        label="Asym+Noise 32×",
+        family="asym_phys",
+        ratio=32,
+        latent_dim=2048,
+        cls=ViTAE,
+        kwargs={
+            "patch_size": 16, "latent_channels": 32,
+            "dim": 512, "depth": 8, "heads": 8,
+            "dec_dim": 192, "dec_depth": 2, "dec_heads": 3,
+            "latent_noise": 0.08,
+        },
+        ckpt_globs=("outputs/bubblelat/*-asym_noise_r32-s0/checkpoints/last.ckpt",),
+        dfun_transform="tanh:0.5",
+        color="#7c3aed",
+        marker="^",
+    ),
+    "asym_noise_r16": ModelSpec(
+        key="asym_noise_r16",
+        label="Asym+Noise 16×",
+        family="asym_phys",
+        ratio=16,
+        latent_dim=4096,
+        cls=ViTAE,
+        kwargs={
+            "patch_size": 16, "latent_channels": 64,
+            "dim": 512, "depth": 8, "heads": 8,
+            "dec_dim": 192, "dec_depth": 2, "dec_heads": 3,
+            "latent_noise": 0.08,
+        },
+        ckpt_globs=("outputs/bubblelat/*-asym_noise_r16-s0/checkpoints/last.ckpt",),
+        dfun_transform="tanh:0.5",
+        color="#7c3aed",
+        marker="^",
+    ),
+    "phys_r32": ModelSpec(
+        key="phys_r32",
+        label="ViT-S+Phys 32×",
+        family="asym_phys",
+        ratio=32,
+        latent_dim=2048,
+        cls=ViTAE,
+        kwargs={
+            "patch_size": 16, "latent_channels": 32,
+            "dim": 384, "depth": 6, "heads": 6,
+            "phys_cond": True,
+        },
+        ckpt_globs=("outputs/bubblelat/*-phys_r32-s0/checkpoints/last.ckpt",),
+        dfun_transform="tanh:0.5",
+        color="#d97706",
+        marker="D",
+    ),
+    "phys_r16": ModelSpec(
+        key="phys_r16",
+        label="ViT-S+Phys 16×",
+        family="asym_phys",
+        ratio=16,
+        latent_dim=4096,
+        cls=ViTAE,
+        kwargs={
+            "patch_size": 16, "latent_channels": 64,
+            "dim": 384, "depth": 6, "heads": 6,
+            "phys_cond": True,
+        },
+        ckpt_globs=("outputs/bubblelat/*-phys_r16-s0/checkpoints/last.ckpt",),
+        dfun_transform="tanh:0.5",
+        color="#d97706",
+        marker="D",
+    ),
+    "asym_noise_phys_r32": ModelSpec(
+        key="asym_noise_phys_r32",
+        label="Asym+Noise+Phys 32×",
+        family="asym_phys",
+        ratio=32,
+        latent_dim=2048,
+        cls=ViTAE,
+        kwargs={
+            "patch_size": 16, "latent_channels": 32,
+            "dim": 512, "depth": 8, "heads": 8,
+            "dec_dim": 192, "dec_depth": 2, "dec_heads": 3,
+            "latent_noise": 0.08,
+            "phys_cond": True,
+        },
+        ckpt_globs=("outputs/bubblelat/*-asym_noise_phys_r32-s0/checkpoints/last.ckpt",),
+        dfun_transform="tanh:0.5",
+        color="#dc2626",
+        marker="*",
+    ),
+    "asym_noise_phys_r16": ModelSpec(
+        key="asym_noise_phys_r16",
+        label="Asym+Noise+Phys 16×",
+        family="asym_phys",
+        ratio=16,
+        latent_dim=4096,
+        cls=ViTAE,
+        kwargs={
+            "patch_size": 16, "latent_channels": 64,
+            "dim": 512, "depth": 8, "heads": 8,
+            "dec_dim": 192, "dec_depth": 2, "dec_heads": 3,
+            "latent_noise": 0.08,
+            "phys_cond": True,
+        },
+        ckpt_globs=("outputs/bubblelat/*-asym_noise_phys_r16-s0/checkpoints/last.ckpt",),
+        dfun_transform="tanh:0.5",
+        color="#dc2626",
+        marker="*",
+    ),
 }
 
 DEFAULT_HPC3_MODELS = [
     "vits_r512", "vits_r256", "vits_r128", "vits_r64", "vits_r32", "vits_r16", "vits_r8",
-    "convae_r64", "pod_r64", "vitvae_b01_r64",
+    "vitvae_b01_r64", "convae_r64", "pod_r64", "downsample_r64",
 ]
 
 
@@ -277,6 +420,8 @@ def build_model(spec: ModelSpec, train_runs: list[Run], burn_in: int,
         model.mean = mu.float().cpu()
         model.modes = vh.float().cpu()
         print(f"  fitted POD rank={model.rank} on {n} frames", flush=True)
+    if train_runs:
+        model.init_phys_stats(torch.stack([r.phys for r in train_runs]))
     return model.to(device).eval()
 
 
@@ -297,16 +442,18 @@ def make_io_maps(model: Autoencoder, mean: torch.Tensor, std: torch.Tensor,
         return (x - mu) / sd
 
     @torch.no_grad()
-    def encode_phys(x_phys: torch.Tensor) -> torch.Tensor:
-        return model.encode(phys_to_norm(x_phys))
+    def encode_phys(x_phys: torch.Tensor, phys: torch.Tensor | None = None) -> torch.Tensor:
+        p = None if phys is None else phys.to(device)
+        return model.encode(phys_to_norm(x_phys), p)
 
     @torch.no_grad()
-    def decode_phys(z: torch.Tensor) -> torch.Tensor:
-        return model.decode(z.to(device)) * sd + mu
+    def decode_phys(z: torch.Tensor, phys: torch.Tensor | None = None) -> torch.Tensor:
+        p = None if phys is None else phys.to(device)
+        return model.decode(z.to(device), p) * sd + mu
 
     @torch.no_grad()
-    def decode_to_unified(z: torch.Tensor) -> torch.Tensor:
-        return unify_physical(decode_phys(z), dfun_is_phase=bool(dfun_transform))
+    def decode_to_unified(z: torch.Tensor, phys: torch.Tensor | None = None) -> torch.Tensor:
+        return unify_physical(decode_phys(z, phys), dfun_is_phase=bool(dfun_transform))
 
     return encode_phys, decode_phys, decode_to_unified
 
@@ -316,7 +463,7 @@ def encode_runs(runs: list[Run], encode_phys, burn_in: int, stride: int,
                 batch_size: int = 64, max_per_run: int | None = None,
                 keep_frames: bool = False):
     """Encode frames across `runs` directly from mmap `.npy` arrays."""
-    zs, run_ids, ts, wall_temps, xs_unified = [], [], [], [], []
+    zs, run_ids, ts, wall_temps, phys_list, xs_unified = [], [], [], [], [], []
     for run in runs:
         ds = FrameDataset([run], FIELDS, burn_in=burn_in, mean=0.0, std=1.0, stride=stride)
         if max_per_run is not None and len(ds) > max_per_run:
@@ -330,15 +477,18 @@ def encode_runs(runs: list[Run], encode_phys, burn_in: int, stride: int,
             run_ids.append(item["run"])
             ts.append(int(item["t"]))
             wall_temps.append(float(item["wall_temp"]))
+            phys_list.append(run.phys)
             if len(buf_x) == batch_size:
                 bx = torch.stack(buf_x)
-                zs.append(encode_phys(bx).cpu().float())
+                bp = run.phys[None].expand(len(bx), -1)
+                zs.append(encode_phys(bx, bp).cpu().float())
                 if keep_frames:
                     xs_unified.append(unify_physical(bx, dfun_is_phase=False).cpu().float())
                 buf_x.clear()
         if buf_x:
             bx = torch.stack(buf_x)
-            zs.append(encode_phys(bx).cpu().float())
+            bp = run.phys[None].expand(len(bx), -1)
+            zs.append(encode_phys(bx, bp).cpu().float())
             if keep_frames:
                 xs_unified.append(unify_physical(bx, dfun_is_phase=False).cpu().float())
     out = {
@@ -346,41 +496,46 @@ def encode_runs(runs: list[Run], encode_phys, burn_in: int, stride: int,
         "run": np.asarray(run_ids),
         "t": np.asarray(ts, dtype=np.int64),
         "wall_temp": np.asarray(wall_temps, dtype=np.float64),
+        "phys": torch.stack(phys_list),
     }
     if keep_frames:
         out["x_unified"] = torch.cat(xs_unified, dim=0)
     return out
 
 
-def sample_raw_frames(runs: list[Run], burn_in: int,
-                      max_frames: int) -> tuple[torch.Tensor, np.ndarray, np.ndarray]:
-    """Evenly spaced raw run-unit physical frames (N, 4, H, W) + run/t metadata."""
+def sample_raw_frames(
+    runs: list[Run], burn_in: int, max_frames: int
+) -> tuple[torch.Tensor, np.ndarray, np.ndarray, torch.Tensor]:
+    """Evenly spaced raw run-unit physical frames (N, 4, H, W) + run/t/phys metadata."""
     ds = FrameDataset(runs, FIELDS, burn_in=burn_in, mean=0.0, std=1.0, stride=1)
     idx = (np.linspace(0, len(ds) - 1, max_frames, dtype=int)
            if len(ds) > max_frames else np.arange(len(ds)))
-    xs, rids, ts = [], [], []
+    xs, rids, ts, ps = [], [], [], []
     for i in idx:
         item = ds[int(i)]
         xs.append(item["x"])
         rids.append(item["run"])
         ts.append(int(item["t"]))
-    return torch.stack(xs), np.asarray(rids), np.asarray(ts, dtype=np.int64)
+        ps.append(item["phys"])
+    return torch.stack(xs), np.asarray(rids), np.asarray(ts, dtype=np.int64), torch.stack(ps)
 
 
-def sample_contiguous_segments(runs: list[Run], burn_in: int,
-                               seg_len: int = 128, max_runs: int = 10) -> torch.Tensor:
-    """One contiguous (seg_len, 4, H, W) segment per run (capped at `max_runs` evenly spaced)."""
+def sample_contiguous_segments(
+    runs: list[Run], burn_in: int, seg_len: int = 128, max_runs: int = 10
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """One contiguous (seg_len, 4, H, W) segment + (seg_len, PHYS_DIM) per run."""
     if len(runs) > max_runs:
         idx = np.linspace(0, len(runs) - 1, max_runs, dtype=int)
         runs = [runs[int(i)] for i in idx]
-    segs = []
+    segs, p_segs = [], []
     for run in runs:
         ds = FrameDataset([run], FIELDS, burn_in=burn_in, mean=0.0, std=1.0, stride=1)
         start = max(0, (len(ds) - seg_len) // 2)
         end = min(len(ds), start + seg_len)
         segs.append(torch.stack([ds[i]["x"] for i in range(start, end)]))
+        p_segs.append(run.phys[None].expand(end - start, -1))
     min_t = min(s.shape[0] for s in segs)
-    return torch.stack([s[:min_t] for s in segs])
+    return torch.stack([s[:min_t] for s in segs]), torch.stack([p[:min_t] for p in p_segs])
 
 
 def evaluate_model(
@@ -416,7 +571,7 @@ def evaluate_model(
 
     # 2. Paired reconstruction accuracy in unified physical units.
     x_real = ev["x_unified"]
-    x_rec = decode_batched(decode_to_unified, ev["z"], device=device)
+    x_rec = decode_batched(decode_to_unified, ev["z"], phys=ev["phys"], device=device)
     fe = field_errors(x_rec, x_real, FIELDS)
     ve = vapor_errors(x_rec[:, 0], x_real[:, 0])
     recon = {
@@ -442,28 +597,30 @@ def evaluate_model(
         z_cplx = encode_runs(eval_runs, encode_phys, burn_in, stride=8, max_per_run=256)
         man = manifold_metrics(z_cplx["z"], z_ref=tr["z"], run=z_cplx["run"], t=z_cplx["t"],
                                min_dt=64, device=device)
-        x_probe, probe_run, probe_t = sample_raw_frames(eval_runs, burn_in, max_frames=192)
+        x_probe, probe_run, probe_t, probe_phys = sample_raw_frames(eval_runs, burn_in, max_frames=192)
         print("  computing spectral sensitivity & decoder robustness...", flush=True)
-        spec_m = spectral_sensitivity(encode_phys, x_probe, ks=DEFAULT_KS, device=device)
+        spec_m = spectral_sensitivity(encode_phys, x_probe, ks=DEFAULT_KS, device=device,
+                                      phys=probe_phys)
         rob_m = decoder_robustness(
             encode_phys, decode_phys, x_probe, dfun_is_phase=dfun_is_phase,
             z_mean=z_mean, z_std=z_std, z_cloud=z_cplx["z"],
             cloud_run=z_cplx["run"], cloud_t=z_cplx["t"],
-            probe_run=probe_run, probe_t=probe_t,
+            probe_run=probe_run, probe_t=probe_t, phys=probe_phys,
             sigmas=DEFAULT_SIGMAS, device=device,
         )
-        segs = sample_contiguous_segments(eval_runs, burn_in, seg_len=128, max_runs=8)
+        segs, seg_phys = sample_contiguous_segments(eval_runs, burn_in, seg_len=128, max_runs=8)
         r_seg, t_seg = segs.shape[:2]
         z_flat_seg = []
         with torch.no_grad():
             seg_all = segs.flatten(0, 1)
+            p_all = seg_phys.flatten(0, 1)
             for i in range(0, len(seg_all), 64):
-                z_flat_seg.append(encode_phys(seg_all[i:i + 64]).cpu().float())
+                z_flat_seg.append(encode_phys(seg_all[i:i + 64], p_all[i:i + 64]).cpu().float())
         z_seq = torch.cat(z_flat_seg, dim=0).unflatten(0, (r_seg, t_seg))
         tmp_m = temporal_continuity(
             z_seq, z_std=z_std, x_seq=segs, decode_phys=decode_phys,
             dfun_is_phase=dfun_is_phase, z_shape=tuple(tr["z"].shape[1:]),
-            dts=DEFAULT_DTS, device=device,
+            phys_seq=seg_phys, dts=DEFAULT_DTS, device=device,
         )
         complexity = {
             "manifold": man,
@@ -498,7 +655,7 @@ def evaluate_model(
         trained, ev["run"], ev["wall_temp"],
         steps=dit_cfg.sample_steps, device=device, seed=dit_cfg.seed + 100,
     )
-    x_gen = decode_batched(decode_to_unified, z_gen, device=device)
+    x_gen = decode_batched(decode_to_unified, z_gen, phys=ev["phys"], device=device)
 
     print("  evaluating generated physics distributions...", flush=True)
     diff = evaluate_generation(x_real, x_rec, x_gen, ev["run"], device=device)
@@ -565,9 +722,10 @@ def evaluate_model(
 
 
 def print_summary(results: dict[str, dict]) -> None:
+    fam_rank = {"vits_ratio": 0, "baseline_64x": 1, "asym_phys": 2}
     order = sorted(
         results.values(),
-        key=lambda r: (0 if r["family"] == "vits_ratio" else 1, -r["ratio"], r["key"]),
+        key=lambda r: (fam_rank.get(r["family"], 3), -r["ratio"], r["key"]),
     )
     print(
         "\nModel                 | Ratio |  VRMSE | vIoU  | TwoNN | RankMe |  eta16 | g_perp |"
@@ -594,24 +752,29 @@ def print_summary(results: dict[str, dict]) -> None:
         )
 
     # Spearman correlations between proxies and empirical diffusability across evaluated models.
-    with_c = [r for r in order if r.get("complexity")]
-    if len(with_c) >= 4:
-        print("\nSpearman correlations across evaluated models (n=" + str(len(with_c)) + "):")
+    for subset_lbl, subset in [
+        (f"all evaluated models (n={len(order)})", [r for r in order if r.get("complexity")]),
+        ("ViT-S ratio sweep (n=7)", [r for r in order if r["family"] == "vits_ratio" and r.get("complexity")]),
+    ]:
+        if len(subset) < 4:
+            continue
+        print(f"\nSpearman correlations across {subset_lbl}:")
         proxies = {
-            "TwoNN": [r["complexity"]["manifold"]["twonn_id"] for r in with_c],
-            "RankMe": [r["complexity"]["manifold"]["rankme"] for r in with_c],
-            "Folding": [r["complexity"]["manifold"]["folding_ratio"] for r in with_c],
-            "sW2": [r["complexity"]["manifold"]["sliced_w2"] for r in with_c],
-            "eta_16": [r["complexity"]["spectral"]["eta_k16"] for r in with_c],
-            "gamma_perp": [r["complexity"]["robustness"]["gamma_perp"] for r in with_c],
-            "Recon VRMSE": [r["recon"]["vrmse_mean4"] for r in with_c],
+            "TwoNN": [r["complexity"]["manifold"]["twonn_id"] for r in subset],
+            "RankMe": [r["complexity"]["manifold"]["rankme"] for r in subset],
+            "Folding": [r["complexity"]["manifold"]["folding_ratio"] for r in subset],
+            "sW2": [r["complexity"]["manifold"]["sliced_w2"] for r in subset],
+            "eta_16": [r["complexity"]["spectral"]["eta_k16"] for r in subset],
+            "gamma_perp": [r["complexity"]["robustness"]["gamma_perp"] for r in subset],
+            "Recon VRMSE": [r["recon"]["vrmse_mean4"] for r in subset],
         }
         targets = {
-            "FM_loss": [r["diffusion"]["dit"]["test_fm_loss"] for r in with_c],
-            "PSD_gen": [r["diffusion"]["gen"]["psd_lsd_mean"] for r in with_c],
-            "PSD_gap": [r["diffusion"]["gap"]["psd_lsd_mean"] for r in with_c],
-            "PhysFD_gen": [r["diffusion"]["gen"]["phys_fd"] for r in with_c],
-            "ObsW1_gen": [r["diffusion"]["gen"]["obs_w1_mean"] for r in with_c],
+            "FM_loss": [r["diffusion"]["dit"]["test_fm_loss"] for r in subset],
+            "PSD_gen": [r["diffusion"]["gen"]["psd_lsd_mean"] for r in subset],
+            "PSD_gap": [r["diffusion"]["gap"]["psd_lsd_mean"] for r in subset],
+            "PhysFD_gen": [r["diffusion"]["gen"]["phys_fd"] for r in subset],
+            "ObsW1_gen": [r["diffusion"]["gen"]["obs_w1_mean"] for r in subset],
+            "ObsW1_gap": [r["diffusion"]["gap"]["obs_w1_mean"] for r in subset],
         }
         hdr = f"{'Proxy':14s} | " + " | ".join(f"{t:>10s}" for t in targets)
         print(hdr)
@@ -627,11 +790,11 @@ def plot_ratio_diffusability(results: dict[str, dict], out_path: Path) -> None:
         [r for r in results.values() if r["family"] == "vits_ratio"],
         key=lambda r: r["latent_dim"],
     )
-    base = [r for r in results.values() if r["family"] != "vits_ratio"]
+    base = [r for r in results.values() if r["family"] == "baseline_64x"]
     if not vits and not base:
         return
 
-    fig, axes = plt.subplots(2, 2, figsize=(10.4, 7.6), layout="constrained")
+    fig, axes = plt.subplots(2, 2, figsize=(10.6, 7.7), layout="constrained")
     ax_a, ax_b, ax_c, ax_d = axes.ravel()
 
     ratios_x = [r["ratio"] for r in vits]
@@ -657,30 +820,34 @@ def plot_ratio_diffusability(results: dict[str, dict], out_path: Path) -> None:
         ax_a.scatter([b["ratio"]], [b["diffusion"]["rec"]["psd_lsd_mean"]],
                      facecolors="none", edgecolors=b["color"], marker=b["marker"],
                      s=48, lw=1.4, zorder=4)
+    if base:
+        ax_a.scatter([], [], facecolors="none", edgecolors="#555555", marker="o",
+                     s=44, lw=1.3, label="64× baseline recon floor (hollow)")
     _setup_ratio_ax(ax_a)
     ax_a.set_ylabel("Radial PSD Log-RMSE (↓ better)")
     ax_a.set_title("(a) Spectral Fidelity: Decoder Floor vs. Generated")
-    ax_a.legend(frameon=False, loc="best")
+    ax_a.legend(frameon=False, loc="upper right", fontsize=7.2)
 
     # (b) Physical Feature FD & Boiling Observable W1: Reconstruction vs. Generation.
     if vits:
         ax_b.plot(ratios_x, [r["diffusion"]["rec"]["obs_w1_mean"] for r in vits],
-                  "o--", color="#1b7f5c", alpha=0.65, lw=1.6, label="ViT-S recon Obs W1")
+                  "o--", color="#1b7f5c", alpha=0.65, lw=1.6, label="ViT-S recon Obs W1 (floor)")
         ax_b.plot(ratios_x, [r["diffusion"]["gen"]["obs_w1_mean"] for r in vits],
-                  "o-", color="#1b7f5c", lw=2.2, label="ViT-S generated Obs W1")
+                  "o-", color="#1b7f5c", lw=2.2, label="ViT-S DiT generated Obs W1")
         ax_b2 = ax_b.twinx()
         ax_b2.spines["top"].set_visible(False)
         ax_b2.plot(ratios_x, [r["diffusion"]["dit"]["test_fm_loss"] for r in vits],
-                   "s:", color="#c94a38", lw=1.8, label="Test Flow-Matching MSE")
+                   "s:", color="#c94a38", lw=1.8, label="Held-out Flow-Matching MSE")
         ax_b2.set_ylabel("Held-out Flow Matching MSE (↓)", color="#c94a38")
         ax_b2.tick_params(axis="y", colors="#c94a38")
         lines1, labs1 = ax_b.get_legend_handles_labels()
         lines2, labs2 = ax_b2.get_legend_handles_labels()
-        ax_b.legend(lines1 + lines2, labs1 + labs2, frameon=False, loc="best")
+        ax_b.legend(lines1 + lines2, labs1 + labs2, frameon=False, loc="upper right", fontsize=7.2)
     for b in base:
         ax_b.scatter([b["ratio"]], [b["diffusion"]["gen"]["obs_w1_mean"]],
                      color=b["color"], marker=b["marker"], s=55, zorder=5)
     _setup_ratio_ax(ax_b)
+    ax_b.set_ylim(0.02, 1.38)
     ax_b.set_ylabel("Conditional Boiling Observable W1 (↓)")
     ax_b.set_title("(b) Physical Distribution Match & Velocity-Field Fit")
 
@@ -696,30 +863,55 @@ def plot_ratio_diffusability(results: dict[str, dict], out_path: Path) -> None:
         ax_c2 = ax_c.twinx()
         ax_c2.spines["top"].set_visible(False)
         ax_c2.plot(rx_c, [r["complexity"]["spectral"]["eta_k16"] for r in vits_c],
-                   "^:", color="#d97724", lw=1.8, label="High-$k$ sensitivity $\\eta(16)$")
+                   "^:", color="#d97724", lw=1.9, label="High-$k$ sensitivity $\\eta(16)$")
         ax_c2.set_ylabel("High-$k$ sensitivity $\\eta(16)$", color="#d97724")
         ax_c2.tick_params(axis="y", colors="#d97724")
         l1, lb1 = ax_c.get_legend_handles_labels()
         l2, lb2 = ax_c2.get_legend_handles_labels()
-        ax_c.legend(l1 + l2, lb1 + lb2, frameon=False, loc="best")
+        ax_c.legend(l1 + l2, lb1 + lb2, frameon=False, loc="upper left", fontsize=7.2)
     _setup_ratio_ax(ax_c)
     ax_c.set_ylabel("Latent Dimension / Effective Rank")
     ax_c.set_title("(c) Latent Manifold Geometry Across Compression Ratios")
 
     # (d) Reconstruction VRMSE vs. Generated Physical FD (the Pareto / U-curve).
+    label_offsets: dict[str, tuple[int, int, str]] = {
+        "vits_r8": (7, -2, "left"),
+        "vits_r16": (7, 2, "left"),
+        "vits_r32": (5, 6, "left"),
+        "vits_r64": (4, 7, "left"),
+        "vits_r128": (6, -11, "left"),
+        "vits_r256": (6, -9, "left"),
+        "vits_r512": (-6, 7, "right"),
+        "vitvae_b01_r64": (-7, 6, "right"),
+        "convae_r64": (7, 3, "left"),
+        "pod_r64": (0, 8, "center"),
+        "downsample_r64": (-8, -3, "right"),
+    }
     all_runs = vits + base
     for r in all_runs:
-        ax_d.scatter([r["recon"]["vrmse_mean4"]], [r["diffusion"]["gen"]["phys_fd"]],
-                     color=r["color"], marker=r["marker"], s=65, zorder=5)
+        x_val = r["recon"]["vrmse_mean4"]
+        y_val = r["diffusion"]["gen"]["phys_fd"]
+        ax_d.scatter([x_val], [y_val], color=r["color"], marker=r["marker"], s=65, zorder=5)
+        dx, dy, ha = label_offsets.get(r["key"], (6, 4, "left"))
+        txt = (f"{r['ratio']}×*" if r["key"] == "vits_r32"
+               else f"{r['ratio']}×" if r["family"] == "vits_ratio"
+               else r["label"].replace(" (64×)", ""))
         ax_d.annotate(
-            f"{r['ratio']}×" if r["family"] == "vits_ratio" else r["label"].replace(" (64×)", ""),
-            (r["recon"]["vrmse_mean4"], r["diffusion"]["gen"]["phys_fd"]),
-            textcoords="offset points", xytext=(5, 4), fontsize=7.5, color=r["color"],
+            txt,
+            (x_val, y_val),
+            textcoords="offset points",
+            xytext=(dx, dy),
+            ha=ha,
+            fontsize=7.6,
+            fontweight="bold" if r["key"] in ("vits_r32", "vits_r64") else "normal",
+            color=r["color"],
         )
     if len(vits) >= 2:
         ax_d.plot([r["recon"]["vrmse_mean4"] for r in vits],
                   [r["diffusion"]["gen"]["phys_fd"] for r in vits],
-                  "-", color="#1b7f5c", alpha=0.5, lw=1.5, zorder=3)
+                  "-", color="#1b7f5c", alpha=0.55, lw=1.7, zorder=3)
+    ax_d.set_xlim(0.02, 0.60)
+    ax_d.set_ylim(-2.5, 84.0)
     ax_d.set_xlabel("Paired Reconstruction Error (4-field VRMSE, ↓)")
     ax_d.set_ylabel("Generated Physical Feature FD (↓)")
     ax_d.set_title("(d) Reconstruction vs. Empirical Diffusability Tradeoff")
@@ -731,46 +923,152 @@ def plot_ratio_diffusability(results: dict[str, dict], out_path: Path) -> None:
 
 
 def plot_sample_grid(sample_dir: Path, keys: list[str], out_path: Path) -> None:
-    """Visual grid of Real vs. Reconstructed vs. Conditionally Generated frames (dfun & temp)."""
+    """Landscape 4-row grid comparing Real DNS, Decoder Floor D(E(x)), and DiT Gen D(z_hat)."""
+    short_labels = {
+        "vits_r512": "ViT-S\n512×",
+        "vits_r256": "ViT-S\n256×",
+        "vits_r128": "ViT-S\n128×",
+        "vits_r64": "ViT-S\n64×",
+        "vits_r32": "ViT-S\n32×*",
+        "vits_r16": "ViT-S\n16×",
+        "vits_r8": "ViT-S\n8×",
+        "vitvae_b01_r64": "ViTVAE\nβ=0.1 64×",
+        "convae_r64": "ConvAE\n64×",
+        "pod_r64": "POD\n64×",
+        "downsample_r64": "Downsamp.\n64×",
+    }
+    # Exclude non-learned Downsample from visual strip if all 10 learned/POD models are present.
+    vis_keys = [k for k in keys if k != "downsample_r64"] or keys
     loaded = []
-    for k in keys:
+    for k in vis_keys:
         p = sample_dir / f"samples_{k}.npz"
         if p.exists():
             loaded.append((k, np.load(p, allow_pickle=True)))
     if not loaded:
         return
 
-    # Show 1 subcooled LN2 (or last regime) and 1 saturated R515B/FC72 frame per model.
-    n_models = len(loaded)
-    fig, axes = plt.subplots(n_models, 4, figsize=(9.6, 2.25 * n_models),
+    d0 = loaded[0][1]
+    idx = len(d0["run"]) - 1  # Subcooled-LN2 test run (simultaneous vapor bubbles + thermal plumes)
+    run_str = str(d0["run"][idx])
+    regime = run_str.split("/")[0].replace("PoolBoiling-", "").replace("-2D", "")
+    twall = run_str.split("/")[-1].replace("Twall_", "")
+    x_real = d0["real"][idx]
+
+    n_cols = 1 + len(loaded)  # Col 0 = Held-out DNS target, Cols 1..N = models
+    fig, axes = plt.subplots(4, n_cols, figsize=(1.22 * n_cols + 0.7, 5.35),
                              squeeze=False, layout="constrained")
-    col_titles = ["Real (dfun / vapor)", "Generated (dfun / vapor)",
-                  "Real (temperature θ)", "Generated (temperature θ)"]
-    for row, (k, d) in enumerate(loaded):
-        idx = len(d["run"]) - 1  # subcooled LN2 when all 5 regimes are present
-        xr, xg = d["real"][idx], d["gen"][idx]
-        run_name = str(d["run"][idx]).split("/")[-1]
-        regime = str(d["run"][idx]).split("/")[0].replace("PoolBoiling-", "").replace("-2D", "")
+    row_titles = [
+        "Recon $D(E(x))$\nvapor / dfun",
+        "DiT Gen $D(\\hat{z})$\nvapor / dfun",
+        "Recon $D(E(x))$\ntemperature $\\theta$",
+        "DiT Gen $D(\\hat{z})$\ntemperature $\\theta$",
+    ]
+
+    # Column 0: Ground-truth held-out DNS reference.
+    dns_panels = [
+        (x_real[0], "RdBu_r", -1.0, 1.0, True),
+        (x_real[0], "RdBu_r", -1.0, 1.0, True),
+        (np.clip(x_real[1], 0, 1) ** 0.45, "inferno", 0.0, 1.0, False),
+        (np.clip(x_real[1], 0, 1) ** 0.45, "inferno", 0.0, 1.0, False),
+    ]
+    for r_i, (img, cmap, vmin, vmax, contour) in enumerate(dns_panels):
+        ax = axes[r_i, 0]
+        ax.imshow(img, cmap=cmap, vmin=vmin, vmax=vmax, origin="lower")
+        if contour:
+            ax.contour(img, levels=[0.0], colors=["k"], linewidths=0.65)
+        ax.set_xticks([])
+        ax.set_yticks([])
+        ax.set_ylabel(row_titles[r_i], fontsize=7.8)
+        if r_i == 0:
+            ax.set_title(f"Held-out DNS\n({regime})", fontsize=8.0, fontweight="bold")
+
+    # Columns 1..N: each model's decoder floor vs. conditional DiT sample.
+    for c_i, (k, d) in enumerate(loaded, start=1):
+        x_rec = d["rec"][idx] if "rec" in d else d["real"][idx]
+        x_gen = d["gen"][idx]
         panels = [
-            (xr[0], "RdBu_r", -1.0, 1.0, True),
-            (xg[0], "RdBu_r", -1.0, 1.0, True),
-            (np.clip(xr[1], 0, 1) ** 0.45, "inferno", 0.0, 1.0, False),
-            (np.clip(xg[1], 0, 1) ** 0.45, "inferno", 0.0, 1.0, False),
+            (x_rec[0], "RdBu_r", -1.0, 1.0, True),
+            (x_gen[0], "RdBu_r", -1.0, 1.0, True),
+            (np.clip(x_rec[1], 0, 1) ** 0.45, "inferno", 0.0, 1.0, False),
+            (np.clip(x_gen[1], 0, 1) ** 0.45, "inferno", 0.0, 1.0, False),
         ]
-        for col, (img, cmap, vmin, vmax, draw_contour) in enumerate(panels):
-            ax = axes[row, col]
+        for r_i, (img, cmap, vmin, vmax, contour) in enumerate(panels):
+            ax = axes[r_i, c_i]
             ax.imshow(img, cmap=cmap, vmin=vmin, vmax=vmax, origin="lower")
-            if draw_contour:
-                ax.contour(img, levels=[0.0], colors=["k"], linewidths=0.7)
+            if contour and np.nanmin(img) < 0.0 < np.nanmax(img):
+                ax.contour(img, levels=[0.0], colors=["k"], linewidths=0.65)
             ax.set_xticks([])
             ax.set_yticks([])
-            if row == 0:
-                ax.set_title(col_titles[col], fontsize=8.5)
-            if col == 0:
-                lbl = REGISTRY[k].label if k in REGISTRY else k
-                ax.set_ylabel(f"{lbl}\n({regime} {run_name})", fontsize=7.5)
+            if r_i == 0:
+                lbl = short_labels.get(k, REGISTRY[k].label if k in REGISTRY else k)
+                ax.set_title(
+                    lbl,
+                    fontsize=8.0,
+                    fontweight="bold" if k in ("vits_r32", "vits_r64") else "normal",
+                )
+
+    fig.suptitle(
+        f"Decoder Floor $D(E(x))$ vs. Conditional Latent Flow-Matching Generation $D(\\hat{{z}})$ "
+        f"on Held-Out {regime} ($T_\\mathrm{{wall}}={twall}^\\circ$C)",
+        fontsize=9.2,
+    )
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    fig.savefig(out_path, dpi=200)
+    fig.savefig(out_path, dpi=220)
+    plt.close(fig)
+    print(f"wrote {out_path}", flush=True)
+
+
+def plot_asym_phys(results: dict[str, dict], out_path: Path) -> None:
+    """2-panel comparison of asymmetric + noise + physics-conditioned AEs against symmetric ViT-S."""
+    variants = [r for r in results.values() if r["family"] == "asym_phys"]
+    if not variants:
+        return
+    vits = sorted(
+        [r for r in results.values() if r["family"] == "vits_ratio"],
+        key=lambda r: r["latent_dim"],
+    )
+    fig, (ax_a, ax_b) = plt.subplots(1, 2, figsize=(10.2, 4.1), layout="constrained")
+
+    # (a) VRMSE vs. Generated PhysFD Pareto shift
+    if len(vits) >= 2:
+        ax_a.plot([r["recon"]["vrmse_mean4"] for r in vits],
+                  [r["diffusion"]["gen"]["phys_fd"] for r in vits],
+                  "o--", color="#1b7f5c", alpha=0.55, lw=1.6, label="Symmetric ViT-S sweep")
+        for r in vits:
+            if r["ratio"] in (64, 32, 16, 8):
+                ax_a.annotate(f"ViT-S {r['ratio']}×",
+                              (r["recon"]["vrmse_mean4"], r["diffusion"]["gen"]["phys_fd"]),
+                              textcoords="offset points", xytext=(5, 4), fontsize=7.4,
+                              color="#1b7f5c")
+    for r in sorted(variants, key=lambda x: (-x["ratio"], x["key"])):
+        ax_a.scatter([r["recon"]["vrmse_mean4"]], [r["diffusion"]["gen"]["phys_fd"]],
+                     color=r["color"], marker=r["marker"], s=72, zorder=5, label=r["label"])
+    ax_a.set_xlabel("Paired Reconstruction Error (4-field VRMSE, ↓)")
+    ax_a.set_ylabel("Generated Physical Feature FD (↓)")
+    ax_a.set_title("(a) Pareto Frontier: Symmetric vs. Asym / Physics AEs")
+    ax_a.legend(frameon=False, fontsize=7.1, loc="best")
+
+    # (b) Grouped bar comparison on ObsW1 (gen vs. rec floor) at 32x and 16x
+    comp_keys = [
+        "vits_r32", "asym_r32", "asym_noise_r32", "phys_r32", "asym_noise_phys_r32",
+        "vits_r16", "asym_r16", "asym_noise_r16", "phys_r16", "asym_noise_phys_r16",
+    ]
+    present = [results[k] for k in comp_keys if k in results]
+    xs = np.arange(len(present))
+    rec_vals = [r["diffusion"]["rec"]["obs_w1_mean"] for r in present]
+    gap_vals = [max(r["diffusion"]["gap"]["obs_w1_mean"], 0.0) for r in present]
+    colors = [r["color"] for r in present]
+    ax_b.bar(xs, rec_vals, width=0.62, color=colors, alpha=0.45, label="Decoder floor (rec)")
+    ax_b.bar(xs, gap_vals, width=0.62, bottom=rec_vals, color=colors, alpha=0.90,
+             label="DiT modeling gap (gen − rec)")
+    ax_b.set_xticks(xs)
+    ax_b.set_xticklabels([r["label"] for r in present], rotation=30, ha="right", fontsize=7.4)
+    ax_b.set_ylabel("Conditional Boiling Observable W1 (↓)")
+    ax_b.set_title("(b) Floor vs. DiT Gap Decomposition at 32× & 16×")
+    ax_b.legend(frameon=False, fontsize=7.4, loc="upper left")
+
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(out_path, dpi=220)
     plt.close(fig)
     print(f"wrote {out_path}", flush=True)
 
@@ -799,6 +1097,7 @@ def main() -> None:
     p.add_argument("--merge-dir", default=None,
                    help="Skip training; load all *.json in directory, summarize, and plot.")
     p.add_argument("--fig-out", default="figures/ratio_diffusability.png")
+    p.add_argument("--asym-fig", default="figures/asym_phys_diffusability.png")
     p.add_argument("--samples-fig", default="figures/diffusability_samples.png")
     args = p.parse_args()
 
@@ -814,6 +1113,7 @@ def main() -> None:
             raise FileNotFoundError(f"No diffusability JSON files found in {out_dir}")
         print_summary(results)
         plot_ratio_diffusability(results, Path(args.fig_out))
+        plot_asym_phys(results, Path(args.asym_fig))
         sample_keys = [k for k in DEFAULT_HPC3_MODELS if k in results] or list(results.keys())
         plot_sample_grid(out_dir, sample_keys, Path(args.samples_fig))
         return

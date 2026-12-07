@@ -43,6 +43,7 @@ class AutoencoderModule(L.LightningModule):
     def setup(self, stage: str) -> None:
         dm = self.trainer.datamodule
         self.model.init_from_data(dm.train_frames)
+        self.model.init_phys_stats(dm.train_phys())
         x = dm.train_frames(1)
         info = {"model/params": sum(p.numel() for p in self.model.parameters()),
                 "model/compression": x.numel() / self.model.encode(x).numel(), **dm.describe()}
@@ -50,7 +51,7 @@ class AutoencoderModule(L.LightningModule):
             self.logger.log_hyperparams(info)
 
     def training_step(self, batch, _):
-        losses = self.loss(self.model(batch["x"]), batch["x"])
+        losses = self.loss(self.model(batch["x"], batch.get("phys")), batch["x"])
         self.log_dict({f"train/{k}": v for k, v in losses.items()}, prog_bar=True,
                       batch_size=len(batch["x"]))
         return losses["loss"]
@@ -65,7 +66,7 @@ class AutoencoderModule(L.LightningModule):
 
     def _eval_step(self, batch, batch_idx):
         dm, x = self.trainer.datamodule, batch["x"]
-        out = self.model(x)
+        out = self.model(x, batch.get("phys"))
         pred, target = denormalize(out["xhat"].float(), batch), denormalize(x.float(), batch)
         metrics = field_errors(pred, target, dm.fields)
         if "dfun" in dm.fields:
@@ -128,10 +129,11 @@ class AutoencoderModule(L.LightningModule):
 
     def predict_step(self, batch, _, dataloader_idx: int = 0):
         dm, x, split = self.trainer.datamodule, batch["x"], SPLITS[dataloader_idx]
+        phys = batch.get("phys")
         i = dm.fields.index("dfun")
-        z = self.model.encode(x)
+        z = self.model.encode(x, phys)
         dfun = denormalize(x.float(), batch)[:, i]
-        recon = denormalize(self.model.decode(z).float(), batch)[:, i]
+        recon = denormalize(self.model.decode(z, phys).float(), batch)[:, i]
         labels = frame_labels(dfun)
         rows = {"z": z.float().cpu(), "t": batch["t"].cpu(), "wall_temp": batch["wall_temp"].cpu(),
                 "run": batch["run"], "fluid": batch["fluid"], **labels,

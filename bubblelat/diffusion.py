@@ -638,11 +638,14 @@ def evaluate_generation(
 
 
 @torch.no_grad()
-def decode_batched(decode_fn: Callable[[torch.Tensor], torch.Tensor], z: torch.Tensor,
+def decode_batched(decode_fn: Callable, z: torch.Tensor,
+                   phys: torch.Tensor | None = None,
                    batch_size: int = 64, device: torch.device | str = "cuda") -> torch.Tensor:
     """Run an autoencoder decoder in batches and return CPU float32 frames."""
     dev = torch.device(device)
     chunks = []
     for i in range(0, len(z), batch_size):
-        chunks.append(decode_fn(z[i:i + batch_size].to(dev)).detach().cpu().float())
+        zb = z[i:i + batch_size].to(dev)
+        xb = decode_fn(zb) if phys is None else decode_fn(zb, phys[i:i + batch_size].to(dev))
+        chunks.append(xb.detach().cpu().float())
     return torch.cat(chunks, dim=0)

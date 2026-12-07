@@ -13,6 +13,7 @@ carries its "shift" and "scale", and `denormalize` inverts the map back to physi
 """
 
 import json
+import math
 from pathlib import Path
 
 import lightning as L
@@ -22,6 +23,42 @@ from torch.utils.data import DataLoader, Dataset
 
 FIELDS = ["dfun", "temperature", "velx", "vely"]
 SPLITS = ["train", "val", "test"]
+
+# Dimensionless continuum PDE & heater boundary-condition similarity parameters from Flash-X metadata.
+PHYS_NAMES = [
+    "log_reynolds",  # -log(inv_reynolds) = log(Re_l)
+    "log_prandtl",   # log(Pr_l) = log(nu_l / alpha_l)
+    "stefan",        # St = c_pl * (T_wall - T_bulk) / h_fg
+    "theta_sat",     # (T_sat - T_bulk) / (T_wall - T_bulk) in [0, 1)
+    "log_rhogas",    # log(rho_v / rho_l)
+    "log_mugas",     # log(mu_v / mu_l)
+    "cpgas",         # c_pv / c_pl
+    "thcogas",       # k_v / k_l
+    "nuc_density",   # active nucleation sites per dimensionless heater length
+    "nuc_wait",      # heater nucleation waiting time
+]
+PHYS_DIM = len(PHYS_NAMES)
+
+
+def extract_phys_params(meta: dict) -> torch.Tensor:
+    """Extract the 10-D dimensionless PDE + boundary-condition parameter vector from run metadata."""
+    h = meta["heater"]
+    tw = float(h["wallTemp"])
+    tb = float(meta["bulk_temp"])
+    ts = float(meta.get("sat_temp", tb))
+    span = max(float(h.get("xMax", 5.25)) - float(h.get("xMin", -5.25)), 1e-6)
+    return torch.tensor([
+        -math.log(max(float(meta["inv_reynolds"]), 1e-8)),
+        math.log(max(float(meta["prandtl"]), 1e-8)),
+        float(meta["stefan"]),
+        (ts - tb) / max(tw - tb, 1e-6),
+        math.log(max(float(meta["rhogas"]), 1e-8)),
+        math.log(max(float(meta["mugas"]), 1e-8)),
+        float(meta["cpgas"]),
+        float(meta["thcogas"]),
+        len(meta.get("nuc_sites_x", ())) / span,
+        float(h.get("nucWaitTime", 0.5)),
+    ], dtype=torch.float32)
 
 
 def transform_dfun(x: torch.Tensor, spec: str | None) -> torch.Tensor:
@@ -75,6 +112,7 @@ class Run:
         self.meta = json.loads(path.with_suffix(".json").read_text())
         self.fluid = self.meta.get("liquid", "unknown")
         self.wall_temp = float(self.meta["heater"]["wallTemp"])
+        self.phys = extract_phys_params(self.meta)
         self.fields: list[str] = self.meta["fields"]
         self.t: list[int] = self.meta["t"]  # simulation frame index of each stored frame
 
@@ -158,7 +196,7 @@ class FrameDataset(Dataset):
         if self.temp_idx is None:
             x = (self.read(r, i) - shift[:, None, None]) / scale[:, None, None]
             return {"x": x, "shift": shift, "scale": scale, "run": run.id, "t": t,
-                    "fluid": run.fluid, "wall_temp": run.wall_temp}
+                    "fluid": run.fluid, "wall_temp": run.wall_temp, "phys": run.phys}
         u_sh, u_sc = self.unit_shift[r], self.unit_scale[r]
         x = (self.read(r, i) - u_sh[:, None, None]) / u_sc[:, None, None]
         x[self.temp_idx] = transform_temp(x[self.temp_idx], self.temp_transform)
@@ -166,7 +204,7 @@ class FrameDataset(Dataset):
         return {"x": x, "shift": shift, "scale": scale, "mean": self.mean, "std": self.std,
                 "unit_shift": u_sh, "unit_scale": u_sc, "temp_idx": self.temp_idx,
                 "temp_transform": self.temp_transform, "run": run.id, "t": t,
-                "fluid": run.fluid, "wall_temp": run.wall_temp}
+                "fluid": run.fluid, "wall_temp": run.wall_temp, "phys": run.phys}
 
 
 def denormalize(x: torch.Tensor, batch: dict) -> torch.Tensor:
@@ -234,6 +272,10 @@ class BubbleMLData(L.LightningDataModule):
         train = FrameDataset(self.splits["train"], self.fields, self.burn_in, self.mean, self.std,
                              dfun_transform=self.dfun_transform, temp_transform=self.temp_transform)
         return self._spaced(train, n)
+
+    def train_phys(self) -> torch.Tensor:
+        """(N_train_runs, PHYS_DIM) dimensionless PDE parameter matrix over training runs."""
+        return torch.stack([r.phys for r in self.splits["train"]])
 
     def describe(self) -> dict:
         """Split summary, logged to wandb so every run records exactly what it saw."""
