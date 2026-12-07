@@ -40,14 +40,14 @@ PHYS_NAMES = [
 PHYS_DIM = len(PHYS_NAMES)
 
 
-def extract_phys_params(meta: dict) -> torch.Tensor:
+def extract_phys_params(meta: dict) -> np.ndarray:
     """Extract the 10-D dimensionless PDE + boundary-condition parameter vector from run metadata."""
     h = meta["heater"]
     tw = float(h["wallTemp"])
     tb = float(meta["bulk_temp"])
     ts = float(meta.get("sat_temp", tb))
     span = max(float(h.get("xMax", 5.25)) - float(h.get("xMin", -5.25)), 1e-6)
-    return torch.tensor([
+    return np.array([
         -math.log(max(float(meta["inv_reynolds"]), 1e-8)),
         math.log(max(float(meta["prandtl"]), 1e-8)),
         float(meta["stefan"]),
@@ -58,7 +58,7 @@ def extract_phys_params(meta: dict) -> torch.Tensor:
         float(meta["thcogas"]),
         len(meta.get("nuc_sites_x", ())) / span,
         float(h.get("nucWaitTime", 0.5)),
-    ], dtype=torch.float32)
+    ], dtype=np.float32)
 
 
 def transform_dfun(x: torch.Tensor, spec: str | None) -> torch.Tensor:
@@ -112,9 +112,14 @@ class Run:
         self.meta = json.loads(path.with_suffix(".json").read_text())
         self.fluid = self.meta.get("liquid", "unknown")
         self.wall_temp = float(self.meta["heater"]["wallTemp"])
-        self.phys = extract_phys_params(self.meta)
+        # Store as numpy so pickling 56+ Runs across Python 3.14 forkserver sends 0 torch SHM FDs.
+        self._phys = extract_phys_params(self.meta)
         self.fields: list[str] = self.meta["fields"]
         self.t: list[int] = self.meta["t"]  # simulation frame index of each stored frame
+
+    @property
+    def phys(self) -> torch.Tensor:
+        return torch.from_numpy(self._phys.copy())
 
     def units(self, fields: list[str]) -> tuple[torch.Tensor, torch.Tensor]:
         """Per-field (shift, scale) that make this run's fields comparable across runs.
@@ -162,12 +167,13 @@ class FrameDataset(Dataset):
                  dfun_transform: str | None = None, temp_transform: str | None = None):
         self.runs = runs
         units = [run.units(fields) for run in runs]
-        self.unit_shift = [s for s, _ in units]
-        self.unit_scale = [s for _, s in units]
+        # Stack per-run affine vectors into single tensors (4 FDs total, not 4*R FDs for forkserver).
+        self.unit_shift = torch.stack([s for s, _ in units])  # (R, C)
+        self.unit_scale = torch.stack([s for _, s in units])  # (R, C)
         self.mean = torch.as_tensor(mean, dtype=torch.float32).broadcast_to(len(fields)).clone()
         self.std = torch.as_tensor(std, dtype=torch.float32).broadcast_to(len(fields)).clone()
-        self.shift = [shift + scale * self.mean for shift, scale in units]  # per run, (C,)
-        self.scale = [scale * self.std for _, scale in units]
+        self.shift = self.unit_shift + self.unit_scale * self.mean  # (R, C)
+        self.scale = self.unit_scale * self.std  # (R, C)
         self.channels = [[run.fields.index(f) for f in fields] for run in runs]
         self.dfun_idx = fields.index("dfun") if ("dfun" in fields and dfun_transform) else None
         self.dfun_transform = dfun_transform

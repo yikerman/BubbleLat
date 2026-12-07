@@ -6,13 +6,13 @@
 #     sbatch --dependency=afterok:$JID scripts/diffusability_asym_phys.slurm
 #SBATCH --job-name=diff_asym_phys
 #SBATCH --array=0-7
-#SBATCH --partition=gpu
+#SBATCH --partition=free-gpu
+#SBATCH --requeue
 #SBATCH --gres=gpu:A30:1   # torch 2.14 cu130 has no kernels for the V100s in this partition
-#SBATCH --account=eecs195221_class_gpu
 #SBATCH --cpus-per-task=8
 #SBATCH --mem=64G
 #SBATCH --tmp=100G
-#SBATCH --time=00:45:00
+#SBATCH --time=01:30:00
 #SBATCH --output=logs/%x-%A_%a.out
 
 source scripts/common.sh

@@ -13,13 +13,13 @@
 #   7: asym_noise_phys_r16  Asym (B8/T2) + latent_noise=0.08 + phys_cond=True at 16x
 #SBATCH --job-name=vit_asym_phys
 #SBATCH --array=0-7
-#SBATCH --partition=gpu
+#SBATCH --partition=free-gpu
+#SBATCH --requeue
 #SBATCH --gres=gpu:A30:1   # torch 2.14 cu130 has no kernels for the V100s in this partition
-#SBATCH --account=eecs195221_class_gpu
 #SBATCH --cpus-per-task=8
 #SBATCH --mem=64G
 #SBATCH --tmp=100G
-#SBATCH --time=04:00:00
+#SBATCH --time=06:00:00
 #SBATCH --output=logs/%x-%A_%a.out
 
 source scripts/common.sh
