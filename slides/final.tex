@@ -128,7 +128,7 @@
   \begin{itemize}
     \item At 20k generator steps: best at $32\times$ (3.5), worst at $8\times$ (46.4, vs.\ 0.18 for its reconstructions).
     \item $4\times$ more steps: $8\times$ improves to 12.2, while $32\times$ overfits (3.5 $\to$ 7.2).
-      Best budget per size: $32\times$ 3.5 vs.\ $8\times$ 12.2.
+      Best of two budgets: $32\times$ 3.5, $16\times$ 9.5, $8\times$ 12.2.
   \end{itemize}
   \slidecite{Fr\'echet physics distance: Kansal et al., Phys.\ Rev.\ D 2023. FID: Heusel et al., NeurIPS 2017. Plot: 20k-step generator for every size.}
 \end{frame}
@@ -153,7 +153,7 @@
     \small
     \textbf{Parameter hints:} 10 known settings per simulation (e.g.\ Reynolds number) fed to
     encoder and decoder via adaptive LayerNorm. Generation better at all 3 sizes; reconstruction
-    slightly worse at $16$--$32\times$. Not counted in the latent size.
+    slightly worse at $16$--$32\times$. At $16\times$ the fair gain is $9.5 \to 3.5$ (best unhinted budget).
     \column{0.5\linewidth}
     \small
     \textbf{Did not work}

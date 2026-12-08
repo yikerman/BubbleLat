@@ -68,11 +68,13 @@ Choose the size, and the budget, by what you'll do with it. Thank you.
 
 \textbf{Is 8$\times$ just undertrained?} Partly. With 4$\times$ more generator steps (80k),
 8$\times$ went from 46.4 to 12.2, but 32$\times$ overfit (held-out loss 0.88 $\to$ 1.33, PhysFD
-3.5 $\to$ 7.2). Best budget per size: 32$\times$ 3.5 vs 8$\times$ 12.2. A proper study would tune
+3.5 $\to$ 7.2). 16$\times$ went 15.8 $\to$ 9.5. Best of the two budgets: 32$\times$ 3.5, 16$\times$ 9.5,
+8$\times$ 12.2, so the ordering holds. A proper study would tune
 the budget per size with early stopping.
 
 \textbf{Aren't the parameter hints free information?} Yes, by design. They are known simulation
 settings, so the latent no longer has to store them. The compression ratio counts only the latent.
+At 16$\times$, against the best unhinted budget, the gain is 9.5 $\to$ 3.5, not 15.8 $\to$ 3.5.
 
 \textbf{Why PhysFD rather than FID?} Inception features are trained on natural photos.
 These 18 features are quantities boiling engineers care about, following the Fréchet physics
