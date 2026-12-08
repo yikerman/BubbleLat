@@ -1,0 +1,330 @@
+\documentclass[aspectratio=169,11pt]{beamer}
+\setbeamertemplate{navigation symbols}{}
+\setbeamertemplate{footline}[frame number]
+\usepackage{booktabs}
+\usepackage{appendixnumberbeamer}
+\usepackage{array}
+\usepackage{tikz}
+\usetikzlibrary{positioning, calc}
+\newcommand{\slidecite}[1]{\begin{tikzpicture}[remember picture, overlay]
+  \node[anchor=south west, font=\tiny, text=gray, align=left, text width=0.86\paperwidth]
+    at ([xshift=0.35cm, yshift=0.12cm]current page.south west) {#1};
+\end{tikzpicture}}
+\newcolumntype{L}[1]{>{\raggedright\arraybackslash}p{#1}}
+\graphicspath{{../figures/}}
+
+\title{Learned compression of BubbleML boiling fields}
+\subtitle{Is the best-reconstructing latent also the best one to generate in?}
+\author{Yi Cao}
+\institute{EECS 221}
+\date{December 8, 2026}
+
+\begin{document}
+
+\begin{frame}
+  \titlepage
+\end{frame}
+
+\begin{frame}{The question}
+  \begin{itemize}
+    \item \textbf{Pool boiling:} a heater at the bottom of a liquid pool makes vapor bubbles
+      that grow, detach, and rise with hot plumes. Simulating it is expensive.
+    \item Latent generative models (as in Stable Diffusion) work in an autoencoder's latent space.
+      Which autoencoder gives a good latent for boiling?
+    \item Question: \emph{does the autoencoder that reconstructs best also give the latent that is
+      easiest to generate in?} My hypothesis: more compression $\to$ a harder-to-use latent.
+  \end{itemize}
+  \vspace{0.6em}
+  \centering
+  \begin{tikzpicture}[box/.style={draw, rounded corners, align=center, font=\small,
+      minimum height=2.3em, minimum width=2.1cm}, lbl/.style={font=\footnotesize, text=gray}, >=stealth]
+    \node[box] (x) at (0, 0) {frame $x$};
+    \node[box] (enc) at (2.75, 0) {encoder $E$};
+    \node[box, very thick] (z) at (5.5, 0) {latent $z$};
+    \node[box] (noise) at (0, -1.25) {noise + fluid,\\heater temp.};
+    \node[box] (flow) at (2.75, -1.25) {flow model};
+    \node[box, very thick] (zh) at (5.5, -1.25) {sampled $\hat{z}$};
+    \node[box, minimum height=5.2em] (dec) at (8.25, -0.625) {shared\\decoder $D$};
+    \node[box] (xr) at (11, 0) {reconstruction};
+    \node[box] (xg) at (11, -1.25) {new frame};
+    \draw[->] (x) -- (enc); \draw[->] (enc) -- (z); \draw[->] (z) -- (z -| dec.west);
+    \draw[->] (noise) -- (flow); \draw[->] (flow) -- (zh); \draw[->] (zh) -- (zh -| dec.west);
+    \draw[->] (dec.east |- xr) -- (xr); \draw[->] (dec.east |- xg) -- (xg);
+    \node[lbl, above=0.05cm of z] {$\dim z = 4 \cdot 128^2 / r$};
+  \end{tikzpicture}
+  \slidecite{BubbleML: Hassan et al., NeurIPS D\&B 2023. Latent diffusion: Rombach et al., CVPR 2022. Latent diffusion for physics: Rozet et al., NeurIPS 2025.}
+\end{frame}
+
+\begin{frame}{Data and setup}
+  \centering
+  \includegraphics[width=0.8\linewidth]{slides_data.png}
+  \vspace{0.3em}
+  \begin{itemize}
+    \item \textbf{Data:} BubbleML 2.0, 94 boiling simulations of 3 fluids; each frame has 4 fields
+      at $128\times128$. Split by simulation: test on 18 whole simulations never seen in training.
+    \item \textbf{Three stages:} (1) pick a backbone, (2) tune it for reconstruction,
+      (3) sweep the latent size and train a generator on each frozen latent.
+    \item \textbf{Generator:} one fixed latent flow-matching transformer (16.9M parameters,
+      20k steps), conditioned on the fluid and heater temperature.
+  \end{itemize}
+  \slidecite{BubbleML 2.0: Hassan et al., arXiv:2507.21244, 2025. Flow matching: Lipman et al., ICLR 2023. Diffusion transformer: Peebles \& Xie, ICCV 2023.}
+\end{frame}
+
+\begin{frame}{Stage 1: attention beats convolution at the same compute}
+  \centering
+  \small
+  \begin{tabular}{lrrrrr}
+    \toprule
+    $64\times$ compression & Params & GFLOP/frame & Train mem. & VRMSE $\downarrow$ & Vapor IoU $\uparrow$ \\
+    \midrule
+    Downsample & --- & 0.00 & --- & 0.466 & 0.411 \\
+    POD (PCA) & fixed basis & 0.13 & --- & 0.243 & 0.478 \\
+    Conv autoencoder & 0.45M & 2.31 & 1.38\,GiB & 0.209 & 0.625 \\
+    ViT autoencoder & 3.66M & 2.27 & \textbf{0.88\,GiB} & \textbf{0.191} & \textbf{0.710} \\
+    \bottomrule
+  \end{tabular}
+  \normalsize
+  \vspace{0.8em}
+  \begin{itemize}
+    \item The ViT wins on every field and every wavenumber band, despite $8\times$ more parameters.
+    \item Same forward FLOPs, slightly faster training, $36\%$ less memory: attention runs on
+      256 tokens instead of full $128\times128$ feature maps.
+    \item So attention is the backbone for the rest of the study (3-seed means, raw fields, MSE).
+  \end{itemize}
+  \slidecite{ViT: Dosovitskiy et al., ICLR 2021. POD/PCA as a linear autoencoder: Baldi \& Hornik, Neural Networks 1989.}
+\end{frame}
+
+\begin{frame}{Stage 2: the settled architecture}
+  \centering
+  \begin{tikzpicture}[box/.style={draw, rounded corners, align=center, font=\footnotesize,
+      minimum height=3.2em, inner xsep=2pt, inner sep=3pt}, >=stealth, node distance=0.28cm]
+    \node[box] (x) {$x$\\$4{\times}128^2$};
+    \node[box, right=of x] (e) {\textbf{ViT-S encoder}\\$16{\times}16$ patches $\to$ 64 tokens\\6 blocks, $d{=}384$, 6 heads};
+    \node[box, right=of e, very thick] (z) {\textbf{latent $z$}\\$(16, 8, 8)$\\1{,}024 numbers};
+    \node[box, right=of z] (d) {\textbf{ViT-S decoder}\\6 blocks, $d{=}384$\\linear unpatchify};
+    \node[box, right=of d] (y) {$\hat{x}$\\$4{\times}128^2$};
+    \draw[->] (x) -- (e); \draw[->] (e) -- (z); \draw[->] (z) -- (d); \draw[->] (d) -- (y);
+  \end{tikzpicture}
+
+  \vspace{0.3em}
+  \footnotesize 22.1M parameters, 2.90 GFLOP/frame; AdamW, cosine lr $5\times10^{-4}$, 50 epochs.
+  \normalsize
+  \vspace{0.8em}
+  \begin{itemize}
+    \item \textbf{Bounded interface distance:} the distance-to-interface field spans $[-16, 1.4]$
+      but only 7\% of pixels are vapor. Feeding $\tanh(\text{dist}/0.5)$ instead keeps the
+      interface sharp and saturates the bulk liquid: vapor IoU $0.710 \to 0.886$.
+    \item \textbf{Few wide tokens:} at the same 1{,}024 latent numbers, $(16, 8, 8)$ beats
+      $(4, 16, 16)$ with $4\times$ less attention compute, which is what makes ViT-S affordable.
+    \item A bigger ViT-B (51.5M) or 100 epochs changed VRMSE by $\le 0.002$: saturated.
+  \end{itemize}
+  \slidecite{Patch tokens and sin-cos position embeddings: Dosovitskiy et al., ICLR 2021; He et al. (MAE), CVPR 2022.}
+\end{frame}
+
+\begin{frame}{Stage 2: the loss}
+  Residual $e = \hat{x} - x$ on z-scored fields; field weights $w = [1, 2, 1, 1]$ for
+  (bubbles, temperature, $u$, $v$), normalized to $\bar{w}$:
+  \[
+    \mathcal{L} = \sum_{c} \bar{w}_c \Big(
+      \underbrace{\mathbb{E}_{\text{frame}} \sqrt{\frac{\overline{e_c^2}}{\operatorname{Var}(x_c)}}}_{\text{per-frame relative error}}
+      \; + \; 2\, \underbrace{\tfrac12\big(\overline{(\partial_x e_c)^2} + \overline{(\partial_y e_c)^2}\big)}_{\text{gradient error}}
+      \; + \; 0.5\, \underbrace{\overline{\lvert e_c \rvert}}_{\text{L1}}
+    \Big)
+  \]
+  {\footnotesize ($\overline{\,\cdot\,}$ = mean over pixels; $\partial$ = finite difference;
+  $\operatorname{Var}(x_c)$ = spatial variance of that frame's field.)}
+  \begin{itemize}
+    \item \textbf{Relative error:} each frame is scored against its own variance, so calm and
+      violent fluids count equally (plain MSE let high-variance subcooled runs dominate).
+      This term is VRMSE itself: training matches the metric.
+    \item \textbf{Gradient error:} penalizes wrong edges, not just wrong values: sharper interfaces.
+    \item \textbf{L1, $2\times$ temperature:} less pull from rare extreme pixels; temperature was the worst field.
+    \item vs.\ gradient-MSE: temperature VRMSE $0.212 \to 0.184$, IoU $0.893 \to 0.909$.
+  \end{itemize}
+  \slidecite{VRMSE: Ohana et al. (The Well), NeurIPS D\&B 2024.}
+\end{frame}
+
+\begin{frame}{Evaluation metrics: generator-free and end-to-end}
+  Compression ratio $r = 4 \cdot 128 \cdot 128 / \dim z$, e.g.\ $32\times \Leftrightarrow \dim z = 2048$.
+  \vspace{0.4em}
+
+  \textbf{Generator-free} (autoencoder only; independent of any generator recipe)
+  \begin{itemize}
+    \item \textbf{Reconstruction}, per frame and field, in physical units:
+      $\operatorname{VRMSE}_c = \sqrt{\tfrac{1}{HW}\lVert \hat{x}_c - x_c \rVert_2^2 / \operatorname{Var}(x_c)}$
+      \quad (1 = predicting the frame mean)
+    \item \textbf{Linear probe $R^2$}: ridge regression from $z$ to vapor fraction, interface length,
+      bubble count, wall temperature
+    \item \textbf{Step distance} along a simulation, normalized so 1 = two random frames:
+      $s(\Delta t) = \sqrt{\mathbb{E}\lVert z_{t+\Delta t} - z_t \rVert^2} \,/\, \sqrt{2 \dim z}\,\sigma_z$
+  \end{itemize}
+  \textbf{End-to-end} (train a generator on the frozen latent, decode its samples)
+  \begin{itemize}
+    \item \textbf{PhysFD}: Fr\'echet distance between Gaussian fits to 18 physics features
+      $\phi(x)$ of real ($r$) and generated ($g$) frames:
+      \[
+        \operatorname{PhysFD} = \lVert \mu_r - \mu_g \rVert_2^2
+          + \operatorname{Tr}\!\big(\Sigma_r + \Sigma_g - 2(\Sigma_r \Sigma_g)^{1/2}\big)
+      \]
+  \end{itemize}
+  \slidecite{VRMSE: Ohana et al.\ (The Well), NeurIPS D\&B 2024. Probes: Alain \& Bengio 2016. FID: Heusel et al., NeurIPS 2017.}
+\end{frame}
+
+\begin{frame}{Generator-free: step distance rises at both ends}
+  \centering
+  \includegraphics[width=0.84\linewidth]{slides_genfree.png}
+  \begin{itemize}
+    \item Reconstruction and linear probe ($R^2$ $0.64 \to 0.88$) keep improving with size.
+    \item Step distance (physics is continuous, so a good latent moves little): heavy compression
+      is rough as expected ($512\times$: 0.25). It rises again at $8\times$ (0.25), which may partly
+      be finer, faster-changing detail rather than a defect.
+    \item Smoothest at $128$--$64\times$. 7 sizes, one seed.
+  \end{itemize}
+  \slidecite{Probes: Alain \& Bengio 2016. Step distance on 128-frame contiguous test segments.}
+\end{frame}
+
+\begin{frame}{Why PhysFD, and how generation is evaluated}
+  \small
+  \begin{columns}[t]
+    \column{0.49\linewidth}
+    \textbf{Why this metric}
+    \begin{itemize}
+      \item A generated frame has no ground-truth twin, so per-frame errors do not apply.
+        We need a distance between \emph{distributions}, as FID is for images.
+      \item Matching means \emph{and} covariances penalizes bias (wrong vapor fraction) and
+        lost diversity (every sample alike).
+    \end{itemize}
+    \column{0.49\linewidth}
+    \textbf{Protocol}
+    \begin{itemize}
+      \item \textbf{Real:} 64 frames per test simulation, evenly spaced in time; 1{,}152 total.
+      \item \textbf{Generated:} 64 latents per test simulation with its fluid and heater
+        temperature, decoded by the same frozen decoder.
+      \item \textbf{Floor:} the same score on reconstructions $D(E(x))$; the rest is the generator.
+    \end{itemize}
+  \end{columns}
+  \vspace{0.3em}
+  \textbf{The 18 features} (instead of FID's Inception features, which come from photos),
+  each standardized on real frames:
+  \begin{itemize}
+    \item \textbf{6 boiling observables:} vapor fraction, interface length, bubble count,
+      mean and std.\ of temperature, kinetic energy.
+    \item \textbf{12 spectral:} log power of 4 fields $\times$ 3 wavenumber bands ($k{<}4$, $4$--$16$, $16$--$64$).
+  \end{itemize}
+  \slidecite{Observable $W_1$ and spectral distance agree with PhysFD (best at $32$--$64\times$). Fr\'echet physics distance: Kansal et al., Phys.\ Rev.\ D 2023. FID: Heusel et al., NeurIPS 2017.}
+\end{frame}
+
+
+
+\begin{frame}{End-to-end: a compression sweet spot for generation}
+  \centering
+  \includegraphics[width=0.84\linewidth]{slides_ucurve.png}
+  \begin{itemize}
+    \item Hypothesis holds down to $32\times$: less compression, better generation (PhysFD $24.9 \to 3.5$).
+    \item Beyond that it reverses: at $8\times$, PhysFD is $0.18$ on reconstructions but $46.4$ on samples.
+    \item Both views show the trade-off; the best size differs ($32\times$ here vs.\ $128\times$ for
+      step distance), and the generator recipe was not tuned per size.
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{The same test frame across compression}
+  \centering
+  \includegraphics[width=\linewidth]{slides_sweep.png}
+  \vspace{0.2em}
+  \begin{itemize}
+    \item Top: reconstructions sharpen steadily as the latent grows.
+    \item Bottom: generated frames are most coherent at $32\times$ and turn to speckle at $8\times$.
+    \item Temperature field, one subcooled LN$_2$ test simulation. Each generated image is one draw;
+      PhysFD is over all 1{,}152.
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{Hinting the autoencoder with simulation parameters helps generation}
+  \begin{columns}[c]
+    \column{0.52\linewidth}
+    \includegraphics[width=\linewidth]{slides_hints.png}
+    \column{0.46\linewidth}
+    \begin{itemize}
+      \item \textbf{Parameter hints:} encoder and decoder also get 10 known settings of each simulation, through adaptive LayerNorm:
+        dimensionless flow numbers (e.g.\ Reynolds), vapor/liquid property ratios,
+        heater settings.
+      \item Generated frames improved at every latent size tried.
+      \item Largest gain at $16\times$: PhysFD $15.8 \to 3.5$.
+      \item These are side inputs, not counted in the latent size.
+    \end{itemize}
+  \end{columns}
+  \slidecite{Adaptive LayerNorm conditioning: Peebles \& Xie, ICCV 2023.}
+\end{frame}
+
+\begin{frame}{What did not work, and ideas to improve}
+  \small
+  \begin{columns}[t]
+    \column{0.48\linewidth}
+    \textbf{Did not work}
+    \begin{itemize}
+      \item \textbf{Heavy encoder, light decoder} (25.8M / 1.1M): helped at $16\times$,
+        hurt at $32\times$.
+      \item \textbf{Fixes for blurry detail:} pixel-shuffle decoder, frequency-weighted loss,
+        temperature transform; a bigger ViT-B saturated.
+      \item \textbf{KL regularization} ($\beta = 0.1$): worse reconstruction, no better generation.
+    \end{itemize}
+    \column{0.48\linewidth}
+    \textbf{Ideas to improve}
+    \begin{itemize}
+      \item \textbf{Tune the generator per latent size:} longer training, wider model,
+        noise schedule shifted for larger latents (as in SD3).
+      \item \textbf{Control for step distance:} compare against POD of matched size, to separate
+        a rough latent from fast small-scale physics.
+      \item \textbf{More seeds, and time:} error bars on the U-curve; extend from single frames
+        to rollouts.
+    \end{itemize}
+  \end{columns}
+  \slidecite{Heavy encoder / light decoder: He et al. (MAE), CVPR 2022. Pixel-shuffle decoder: Chen et al. (DC-AE), ICLR 2025. Focal frequency loss: Jiang et al., ICCV 2021. $\beta$-VAE: Higgins et al., ICLR 2017. Timestep shift: Esser et al. (SD3), ICML 2024.}
+\end{frame}
+
+\begin{frame}{Conclusion}
+  \begin{itemize}
+    \item \textbf{Backbone:} a ViT autoencoder with a per-frame variance-normalized loss
+      reconstructs boiling fields best, at the same compute as a conv autoencoder.
+    \item \textbf{Compression trades off against how usable the latent is, in both directions.}
+      \begin{itemize}
+        \item Generator-free: step distance rises at both ends of the sweep.
+        \item End-to-end: generation is best at $32\times$ and collapses at $8\times$,
+          with one generator recipe for all sizes.
+      \end{itemize}
+    \item \textbf{Reconstruction and linear probes alone pick the wrong latent:} they keep
+      improving all the way to $8\times$.
+    \item \textbf{Hinting the autoencoder} with simulation parameters made every latent size easier to generate.
+  \end{itemize}
+  \vspace{0.8em}
+  \textbf{Takeaway:} choose the latent size by what you will do with it, not by reconstruction alone.
+\end{frame}
+
+\appendix
+
+\begin{frame}{References}
+  \tiny
+  \begin{itemize}
+    \setlength{\itemsep}{1pt}
+    \item Alain \& Bengio. Understanding intermediate layers using linear classifier probes. arXiv:1610.01644, 2016.
+    \item Baldi \& Hornik. Neural networks and principal component analysis. Neural Networks, 1989.
+    \item Chen et al. Deep compression autoencoder for efficient high-resolution diffusion models. ICLR 2025.
+    \item Dosovitskiy et al. An image is worth 16x16 words. ICLR 2021.
+    \item Hassan et al. BubbleML: a multiphase multiphysics dataset and benchmarks for machine learning. NeurIPS Datasets \& Benchmarks, 2023.
+    \item Hassan et al. Bubbleformer: forecasting boiling with transformers (BubbleML 2.0). arXiv:2507.21244, 2025.
+    \item He et al. Masked autoencoders are scalable vision learners. CVPR 2022.
+    \item Heusel et al. GANs trained by a two time-scale update rule converge to a local Nash equilibrium (FID). NeurIPS 2017.
+    \item Esser et al. Scaling rectified flow transformers for high-resolution image synthesis (SD3). ICML 2024.
+    \item Higgins et al. $\beta$-VAE: learning basic visual concepts with a constrained variational framework. ICLR 2017.
+    \item Jiang et al. Focal frequency loss for image reconstruction and synthesis. ICCV 2021.
+    \item Kansal et al. Evaluating generative models in high energy physics. Physical Review D 107, 076017, 2023.
+    \item Lipman et al. Flow matching for generative modeling. ICLR 2023.
+    \item Ohana et al. The Well: a large-scale collection of diverse physics simulations for machine learning. NeurIPS Datasets \& Benchmarks, 2024.
+    \item Peebles \& Xie. Scalable diffusion models with transformers. ICCV 2023.
+    \item Rombach et al. High-resolution image synthesis with latent diffusion models. CVPR 2022.
+    \item Rozet et al. Lost in latent space: an empirical study of latent diffusion models for physics emulation. NeurIPS 2025.
+  \end{itemize}
+\end{frame}
+
+
+\end{document}

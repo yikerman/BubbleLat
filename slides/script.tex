@@ -1,0 +1,144 @@
+\documentclass[12pt]{article}
+\usepackage[margin=2cm]{geometry}
+\usepackage{parskip}
+\usepackage{needspace}
+\usepackage{amsmath}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\renewcommand{\familydefault}{\sfdefault}
+\pagestyle{empty}
+
+% One block per slide. Target ~140 words/min; the bracket is the cumulative time at slide end.
+\newcommand{\slide}[3]{\par\needspace{7\baselineskip}\medskip\noindent\textbf{#1 \hfill #2 \quad [#3]}\par\nopagebreak}
+
+\begin{document}
+\noindent\textbf{\large BubbleLat --- talk script} \hfill 5:00 hard stop
+
+\slide{1. Title}{5s}{0:05}
+Hi, I'm Yi. My project is learned compression of boiling simulations.
+
+\slide{2. The question}{25s}{0:30}
+In pool boiling, a heater makes bubbles that grow, detach, and rise with hot plumes. Simulation is
+expensive, so a natural tool is a latent generative model, like Stable Diffusion. \emph{[figure]}
+One shared decoder, two paths: reconstruct a real frame, or decode a sampled latent. Question: is the
+best-reconstructing latent also the easiest to generate in? My guess: more compression, harder latent.
+
+\slide{3. Data and setup}{20s}{0:50}
+BubbleML: 94 simulations of three fluids, four fields per frame. I test on 18 unseen simulations.
+Three stages: pick a backbone, tune it for reconstruction, then sweep the latent size with a fixed
+generator.
+
+\slide{4. Stage 1}{20s}{1:10}
+At 64$\times$, the ViT beats the conv autoencoder everywhere, at the same FLOPs and a third less
+memory. So attention it is.
+
+\slide{5. Stage 2: architecture}{20s}{1:30}
+The settled model is a symmetric ViT-S with 64 tokens and a 16-by-8-by-8 latent. Squashing the
+interface distance with a tanh raised vapor IoU from 0.71 to 0.89, and few wide tokens cut attention
+compute four times.
+
+\slide{6. Stage 2: loss}{25s}{1:55}
+The main loss term is relative error per frame: each frame's error over its own variance, so every
+fluid counts equally, and it is exactly the VRMSE metric. A gradient term sharpens edges; a small L1
+term and double weight on temperature, the hardest field. Temperature error drops 13 percent.
+
+\slide{7. Evaluation metrics}{20s}{2:15}
+Generator-free metrics need only the autoencoder: reconstruction, a linear probe, and step distance
+between frames. PhysFD needs a trained generator.
+
+\slide{8. Generator-free result}{30s}{2:45}
+First, no generator needed. Reconstruction and the probe keep improving with size. Step distance
+tests my guess: heavily compressed latents are rough, as expected. At 8$\times$ it rises again,
+though that may partly be finer, faster-changing detail rather than a defect.
+
+\slide{9. Why PhysFD}{30s}{3:15}
+A generated frame has no ground-truth twin, so we need a distance between distributions, like FID.
+FID's features come from photos, so I use 18 physics features: six boiling observables, like vapor
+fraction and bubble count, plus each field's power in three wavenumber bands. Matching mean and covariance catches bias and lost diversity. Per
+test simulation, 64 real versus 64 generated frames. The same score on reconstructions is the
+decoder's floor; the rest is the generator.
+
+\slide{10. End-to-end result}{30s}{3:45}
+End-to-end, with the same generator recipe at every size: my guess holds down to 32$\times$.
+Beyond that it reverses: at 8$\times$, PhysFD is 0.18 decoding real latents but 46 decoding
+sampled ones. So both views show a trade-off between compression and how usable the latent is.
+They disagree on the best size, and the recipe wasn't tuned per size.
+
+\slide{11. Same frame across compression}{20s}{4:05}
+\emph{[top]} Reconstructions sharpen steadily left to right. \emph{[bottom]} Generated frames look
+most like boiling at 32$\times$ and turn to speckle at 8$\times$. Each is one sample; the score is
+over all of them.
+
+\slide{12. Parameter hints}{20s}{4:25}
+Hinting the autoencoder with ten simulation parameters, like the Reynolds number, improved
+generation at every size; at 16$\times$, PhysFD fell from 16 to 3.5. These are side inputs, not in the latent.
+
+\slide{13. What did not work, ideas}{20s}{4:45}
+A heavy encoder with a light decoder was inconsistent; sharpening tricks, a bigger ViT, and KL
+regularization didn't help. Next: tune the generator per size, a POD control for step distance,
+and more seeds.
+
+\slide{14. Conclusion}{15s}{5:00}
+To conclude: compression trades off against how usable the latent is, in both directions.
+Reconstruction alone picks the wrong latent. Choose the size by what you'll do with it. Thank you.
+
+\vfill
+\noindent\textbf{Likely questions}
+
+\textbf{Is 8$\times$ just too big for the generator?} Possibly. A larger generator or longer
+training might close the gap. I held it fixed, 17M parameters and 20k steps, so every latent gets
+the same budget. \emph{[Update with the 80k-step control if it finishes.]}
+
+\textbf{Aren't the parameter hints free information?} Yes, by design. They are known simulation
+settings, so the latent no longer has to store them. The compression ratio counts only the latent.
+
+\textbf{Why PhysFD rather than FID?} Inception features are trained on natural photos.
+These 18 features are quantities boiling engineers care about, following the Fréchet physics
+distance used in particle physics (Kansal et al.\ 2023).
+
+\textbf{How is PhysFD different from a linear probe?} A probe reads features from latents of
+\emph{real} frames: it tests whether information is encoded. PhysFD compares feature distributions
+of \emph{generated} frames with real ones: it tests whether sampling produces the right physics.
+At 8$\times$ the probe is best (0.88) while PhysFD is worst (46).
+
+\textbf{How is PhysFD different from FID?} Same Fr\'echet formula, different features: FID uses
+2,048 Inception features trained on photos; ours are 18 physics quantities, interpretable and stable
+with 1,152 samples. Weakness: it only sees those 18 numbers, so I also check samples visually.
+
+\textbf{How many seeds?} One. The curve shape is consistent across all metrics,
+but the exact optimum (32$\times$ vs 64$\times$) could move.
+
+\medskip
+\noindent\textbf{Implementation details} \quad (for questions; not to be read out)
+\begin{itemize}\setlength{\itemsep}{2pt}
+  \item \textbf{Data:} BubbleML 2.0 pool boiling, 94 runs in 5 groups (FC-72, LN$_2$, R515B;
+    saturated and subcooled; no subcooled R515B). Fields: signed distance to the interface,
+    temperature, $u$, $v$. Stored $512^2$, average-pooled $4\times$ to $128^2$, float32.
+    First 100 frames of each run (start-up transient) skipped.
+  \item \textbf{Split:} by run, never by frame. In each group, runs sorted by wall temperature;
+    position $i \bmod 5 = 1 \to$ val, $= 3 \to$ test, rest train: 56 / 20 / 18 runs.
+    Coldest and hottest always in train, so test is interpolation in wall temperature.
+  \item \textbf{Input normalization:} temperature rescaled per run,
+    $\theta = (T - T_\text{bulk})/(T_\text{wall} - T_\text{bulk})$ (fluids sit $\sim$250\,K apart);
+    distance and velocities are already dimensionless; distance $\to \tanh(d/0.5)$; then a
+    per-field z-score with training mean and std. All metrics are computed after inverting back
+    to physical units.
+  \item \textbf{Parameter hints:} one 10-number vector per run (same for all its frames): log Re,
+    log Pr, Stefan number, scaled saturation temperature, 4 vapor/liquid property ratios,
+    nucleation-site density, nucleation wait time. Standardized over training runs, passed
+    through an MLP, and used to shift/scale every LayerNorm in encoder and decoder (adaLN,
+    zero-initialized, so training starts from the unconditioned model). Known simulation
+    settings; not counted in the latent size.
+  \item \textbf{Autoencoder training:} 50 epochs, AdamW, cosine lr from $5\times10^{-4}$,
+    batch 32, fp32, one seed; about 1.5\,h on one A30.
+  \item \textbf{Generator:} DiT, 6 blocks, width 384, 6 heads, adaLN-Zero; conditioned on
+    a fluid-group embedding + wall temperature (standardized within group) + flow time.
+    Rectified flow, logit-normal time sampling, 20k steps, batch 128, EMA 0.999; 50-step Heun
+    sampler. Latents standardized by per-coordinate mean and one global scale, packed into 64
+    tokens. Trained on 52{,}752 training-run latents (every 2nd frame); about 11\,min.
+  \item \textbf{PhysFD sets:} 64 evenly spaced frames per test run (1{,}152 real), 64 generated
+    per test run under its conditions; features standardized on the real set.
+  \item \textbf{Step distance:} on 128-frame contiguous segments from 8 test runs,
+    normalized by $\sqrt{2 \dim z}\,\sigma_z$, the expected distance between unrelated frames.
+\end{itemize}
+\end{document}
