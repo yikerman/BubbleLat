@@ -41,9 +41,13 @@ def to_tensor(x: np.ndarray | torch.Tensor, device: str | torch.device = "cpu") 
 
 def fit_latent_stats(z: np.ndarray | torch.Tensor) -> tuple[torch.Tensor, float]:
     """Global mean vector (m,) and scalar RMS std so E[||(z - mean) / std||^2] = m."""
-    zt = to_tensor(z).flatten(1).double()
-    mean = zt.mean(0)
-    std = float((zt - mean).pow(2).mean().sqrt().clamp(min=1e-12).item())
+    zt = to_tensor(z).flatten(1)
+    # Chunked float64 accumulation: a full float64 copy of 8x-ratio train latents (52k x 8192)
+    # plus its centered copy exceeds host RAM.
+    chunks = zt.split(4096)
+    mean = sum(c.double().sum(0) for c in chunks) / len(zt)
+    sq = sum(float((c.double() - mean).pow(2).sum()) for c in chunks)
+    std = max((sq / zt.numel()) ** 0.5, 1e-12)
     return mean.float(), std
 
 
