@@ -1,11 +1,11 @@
 #!/bin/bash
 # Stage 3 follow-up diffusability evaluation: black-box complexity + fixed-budget 64-token
-# conditional Latent Flow Matching DiT on the 8 asymmetric / noise / physics-conditioned AEs.
+# conditional Latent Flow Matching DiT on the asymmetric / noise / physics-conditioned AEs.
 # Chain directly after vit_asym_phys.slurm:
 #     JID=$(sbatch --parsable scripts/vit_asym_phys.slurm)
 #     sbatch --dependency=afterok:$JID scripts/diffusability_asym_phys.slurm
 #SBATCH --job-name=diff_asym_phys
-#SBATCH --array=0-7
+#SBATCH --array=0-8
 #SBATCH --partition=free-gpu32
 #SBATCH --requeue
 #SBATCH --gres=gpu:1       # free-gpu32 has only L40S / RTX6000 (all cu130-compatible)
@@ -27,6 +27,7 @@ MODELS=(
     phys_r16
     asym_noise_phys_r32
     asym_noise_phys_r16
+    phys_r64
 )
 
 MODEL="${MODELS[$SLURM_ARRAY_TASK_ID]}"

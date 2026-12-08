@@ -26,7 +26,7 @@ import argparse
 import glob
 import json
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 import matplotlib
@@ -270,40 +270,6 @@ REGISTRY: dict[str, ModelSpec] = {
         color="#7c3aed",
         marker="^",
     ),
-    "phys_r32": ModelSpec(
-        key="phys_r32",
-        label="ViT-S+Phys 32×",
-        family="asym_phys",
-        ratio=32,
-        latent_dim=2048,
-        cls=ViTAE,
-        kwargs={
-            "patch_size": 16, "latent_channels": 32,
-            "dim": 384, "depth": 6, "heads": 6,
-            "phys_cond": True,
-        },
-        ckpt_globs=("outputs/bubblelat/*-phys_r32-s0/checkpoints/last.ckpt",),
-        dfun_transform="tanh:0.5",
-        color="#d97706",
-        marker="D",
-    ),
-    "phys_r16": ModelSpec(
-        key="phys_r16",
-        label="ViT-S+Phys 16×",
-        family="asym_phys",
-        ratio=16,
-        latent_dim=4096,
-        cls=ViTAE,
-        kwargs={
-            "patch_size": 16, "latent_channels": 64,
-            "dim": 384, "depth": 6, "heads": 6,
-            "phys_cond": True,
-        },
-        ckpt_globs=("outputs/bubblelat/*-phys_r16-s0/checkpoints/last.ckpt",),
-        dfun_transform="tanh:0.5",
-        color="#d97706",
-        marker="D",
-    ),
     "asym_noise_phys_r32": ModelSpec(
         key="asym_noise_phys_r32",
         label="Asym+Noise+Phys 32×",
@@ -343,6 +309,17 @@ REGISTRY: dict[str, ModelSpec] = {
         marker="*",
     ),
 }
+
+for ratio in (64, 32, 16):
+    baseline = REGISTRY[f"vits_r{ratio}"]
+    key = f"phys_r{ratio}"
+    REGISTRY[key] = replace(
+        baseline, key=key, label=f"ViT-S+Phys {ratio}×", family="asym_phys",
+        kwargs={**baseline.kwargs, "phys_cond": True},
+        ckpt_globs=(f"outputs/bubblelat/*-{key}-s0/checkpoints/last.ckpt",),
+        color="#d97706", marker="D",
+    )
+
 
 DEFAULT_HPC3_MODELS = [
     "vits_r512", "vits_r256", "vits_r128", "vits_r64", "vits_r32", "vits_r16", "vits_r8",
@@ -1018,54 +995,83 @@ def plot_sample_grid(sample_dir: Path, keys: list[str], out_path: Path) -> None:
     print(f"wrote {out_path}", flush=True)
 
 
-def plot_asym_phys(results: dict[str, dict], out_path: Path) -> None:
-    """2-panel comparison of asymmetric + noise + physics-conditioned AEs against symmetric ViT-S."""
-    variants = [r for r in results.values() if r["family"] == "asym_phys"]
-    if not variants:
+def plot_physics_hints(results: dict[str, dict], out_path: Path) -> None:
+    """Compare symmetric ViT-S controls and physics-conditioned runs at matched ratios."""
+    ratios = [r for r in (64, 32, 16) if f"phys_r{r}" in results and f"vits_r{r}" in results]
+    if not ratios:
         return
-    vits = sorted(
-        [r for r in results.values() if r["family"] == "vits_ratio"],
-        key=lambda r: r["latent_dim"],
-    )
-    fig, (ax_a, ax_b) = plt.subplots(1, 2, figsize=(10.2, 4.1), layout="constrained")
+    xs = np.arange(len(ratios))
+    fig, axes = plt.subplots(1, 2, figsize=(7.2, 2.35), layout="constrained")
+    for offset, (prefix, label, color) in enumerate([
+        ("vits", "Fields only", "#9aa6af"), ("phys", "Fields + physics hints", "#19756a"),
+    ]):
+        runs = [results[f"{prefix}_r{r}"] for r in ratios]
+        reconstruction = [r["recon"]["vrmse_mean4"] for r in runs]
+        generation = [r["diffusion"]["gen"]["phys_fd"] for r in runs]
+        for ax, values, fmt in zip(axes, (reconstruction, generation), ("%.3f", "%.2f")):
+            bars = ax.bar(xs + (offset - 0.5) * 0.39, values, width=0.37,
+                          color=color, label=label, zorder=2)
+            ax.bar_label(bars, fmt=fmt, fontsize=8.4, padding=2)
+    for ax, title in zip(axes, ("Reconstruction (four-field VRMSE ↓)",
+                                "Generation (PhysFD ↓)")):
+        ax.set_title(title, fontsize=10)
+        ax.set_xticks(xs, [f"{r}×" for r in ratios])
+        ax.set_xlabel("Compression ratio")
+        ax.margins(y=0.19)
+        ax.grid(axis="x", visible=False)
+    fig.legend(*axes[0].get_legend_handles_labels(), loc="outside lower center",
+               ncols=2, frameon=False, fontsize=9)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(out_path, dpi=250)
+    plt.close(fig)
 
-    # (a) VRMSE vs. Generated PhysFD Pareto shift
-    if len(vits) >= 2:
-        ax_a.plot([r["recon"]["vrmse_mean4"] for r in vits],
-                  [r["diffusion"]["gen"]["phys_fd"] for r in vits],
-                  "o--", color="#1b7f5c", alpha=0.55, lw=1.6, label="Symmetric ViT-S sweep")
-        for r in vits:
-            if r["ratio"] in (64, 32, 16, 8):
-                ax_a.annotate(f"ViT-S {r['ratio']}×",
-                              (r["recon"]["vrmse_mean4"], r["diffusion"]["gen"]["phys_fd"]),
-                              textcoords="offset points", xytext=(5, 4), fontsize=7.4,
-                              color="#1b7f5c")
-    for r in sorted(variants, key=lambda x: (-x["ratio"], x["key"])):
-        ax_a.scatter([r["recon"]["vrmse_mean4"]], [r["diffusion"]["gen"]["phys_fd"]],
-                     color=r["color"], marker=r["marker"], s=72, zorder=5, label=r["label"])
-    ax_a.set_xlabel("Paired Reconstruction Error (4-field VRMSE, ↓)")
-    ax_a.set_ylabel("Generated Physical Feature FD (↓)")
-    ax_a.set_title("(a) Pareto Frontier: Symmetric vs. Asym / Physics AEs")
-    ax_a.legend(frameon=False, fontsize=7.1, loc="best")
 
-    # (b) Grouped bar comparison on ObsW1 (gen vs. rec floor) at 32x and 16x
-    comp_keys = [
-        "vits_r32", "asym_r32", "asym_noise_r32", "phys_r32", "asym_noise_phys_r32",
-        "vits_r16", "asym_r16", "asym_noise_r16", "phys_r16", "asym_noise_phys_r16",
-    ]
-    present = [results[k] for k in comp_keys if k in results]
-    xs = np.arange(len(present))
-    rec_vals = [r["diffusion"]["rec"]["obs_w1_mean"] for r in present]
-    gap_vals = [max(r["diffusion"]["gap"]["obs_w1_mean"], 0.0) for r in present]
-    colors = [r["color"] for r in present]
-    ax_b.bar(xs, rec_vals, width=0.62, color=colors, alpha=0.45, label="Decoder floor (rec)")
-    ax_b.bar(xs, gap_vals, width=0.62, bottom=rec_vals, color=colors, alpha=0.90,
-             label="DiT modeling gap (gen − rec)")
-    ax_b.set_xticks(xs)
-    ax_b.set_xticklabels([r["label"] for r in present], rotation=30, ha="right", fontsize=7.4)
-    ax_b.set_ylabel("Conditional Boiling Observable W1 (↓)")
-    ax_b.set_title("(b) Floor vs. DiT Gap Decomposition at 32× & 16×")
-    ax_b.legend(frameon=False, fontsize=7.4, loc="upper left")
+def plot_asym_phys(results: dict[str, dict], out_path: Path) -> None:
+    """Compare decoder and generator errors at matched compression ratios."""
+    if not any(r["family"] == "asym_phys" for r in results.values()):
+        return
+
+    variants = {
+        "vits": "Symmetric ViT-S",
+        "phys": "Symmetric + physics",
+        "asym": "Asymmetric",
+        "asym_noise": "Asymmetric + noise",
+        "asym_noise_phys": "Asymmetric + noise + physics",
+    }
+    styles = [(64, "#31835c", "s"), (32, "#166a91", "o"), (16, "#a94e11", "D")]
+    styles = [(ratio, color, marker) for ratio, color, marker in styles
+              if any(f"{v}_r{ratio}" in results for v in variants if v != "vits")]
+    variants = {k: v for k, v in variants.items()
+                if any(f"{k}_r{ratio}" in results for ratio, *_ in styles)}
+    fig, axes = plt.subplots(1, 3, figsize=(9.0, 3.5), sharey=True, layout="constrained")
+    for row, variant in enumerate(variants):
+        for offset, (ratio, color, marker) in enumerate(styles):
+            r = results.get(f"{variant}_r{ratio}")
+            if r is None:
+                continue
+            y = row + 0.26 * (offset - (len(styles) - 1) / 2)
+            axes[0].plot(r["recon"]["vrmse_mean4"], y, marker, color=color, mfc="white")
+            for ax, metric in zip(axes[1:], ("phys_fd", "obs_w1_mean")):
+                rec, gen = (r["diffusion"][source][metric] for source in ("rec", "gen"))
+                ax.plot([rec, gen], [y, y], color=color, lw=1, alpha=0.65)
+                ax.plot(rec, y, marker, color=color, mfc="white")
+                ax.plot(gen, y, marker, color=color)
+
+    axes[0].set_yticks(range(len(variants)), variants.values())
+    axes[0].set_ylim(len(variants) - 0.5, -0.5)
+    for ax, title, label in zip(
+        axes,
+        ("Paired reconstruction", "Physical feature distance", "Boiling observables"),
+        ("Four-field VRMSE ↓", "PhysFD ↓", "Standardized Wasserstein-1 ↓"),
+    ):
+        ax.set(title=title, xlabel=label)
+        ax.grid(axis="y", visible=False)
+        ax.tick_params(axis="y", length=0)
+    handles = [plt.Line2D([], [], color=c, marker=m, ls="", label=f"{ratio}×")
+               for ratio, c, m in styles]
+    handles.extend(plt.Line2D([], [], color="0.25", marker="o", mfc=fill, ls="", label=label)
+                   for fill, label in [("white", "Reconstruction"), ("0.25", "Generation")])
+    fig.legend(handles=handles, loc="outside lower center", ncols=len(handles), frameon=False)
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(out_path, dpi=220)
@@ -1098,6 +1104,7 @@ def main() -> None:
                    help="Skip training; load all *.json in directory, summarize, and plot.")
     p.add_argument("--fig-out", default="figures/ratio_diffusability.png")
     p.add_argument("--asym-fig", default="figures/asym_phys_diffusability.png")
+    p.add_argument("--hints-fig", default="figures/physics_hints.png")
     p.add_argument("--samples-fig", default="figures/diffusability_samples.png")
     args = p.parse_args()
 
@@ -1114,6 +1121,7 @@ def main() -> None:
         print_summary(results)
         plot_ratio_diffusability(results, Path(args.fig_out))
         plot_asym_phys(results, Path(args.asym_fig))
+        plot_physics_hints(results, Path(args.hints_fig))
         sample_keys = [k for k in DEFAULT_HPC3_MODELS if k in results] or list(results.keys())
         plot_sample_grid(out_dir, sample_keys, Path(args.samples_fig))
         return

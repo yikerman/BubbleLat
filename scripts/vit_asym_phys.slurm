@@ -2,7 +2,7 @@
 # Stage 3 follow-up: factorial ablation of (1) Asymmetric Heavy-Enc/Simple-Dec (d=512 L=8 enc,
 # d=192 L=2 dec), (2) Scale-invariant RAE latent noise (alpha=0.08), and (3) 10-D dimensionless
 # continuum PDE + nucleation physics conditioning (Re, Pr, St, theta_sat, gas/liq ratios, etc.)
-# across both the 32x generative optimum (C_z=32) and 16x collapse boundary (C_z=64).
+# at 32x and 16x, plus the symmetric physics-conditioned model at 64x.
 #   0: asym_r32             Asym (B8/T2) at 32x
 #   1: asym_r16             Asym (B8/T2) at 16x
 #   2: asym_noise_r32       Asym (B8/T2) + latent_noise=0.08 at 32x
@@ -11,8 +11,9 @@
 #   5: phys_r16             ViT-S (S6/S6) + phys_cond=True at 16x
 #   6: asym_noise_phys_r32  Asym (B8/T2) + latent_noise=0.08 + phys_cond=True at 32x
 #   7: asym_noise_phys_r16  Asym (B8/T2) + latent_noise=0.08 + phys_cond=True at 16x
+#   8: phys_r64             ViT-S (S6/S6) + phys_cond=True at 64x
 #SBATCH --job-name=vit_asym_phys
-#SBATCH --array=0-7
+#SBATCH --array=0-8
 #SBATCH --partition=free-gpu32
 #SBATCH --requeue
 #SBATCH --gres=gpu:1       # free-gpu32 has only L40S / RTX6000 (all cu130-compatible)
@@ -52,5 +53,7 @@ case "$SLURM_ARRAY_TASK_ID" in
            --model.model.latent_channels 32 --model.model.latent_noise 0.08 --model.model.phys_cond true ;;
     7) fit_test asym_noise_phys_r16-s0 configs/model/vit_ae.yaml "${BASE[@]}" "${ASYM[@]}" \
            --model.model.latent_channels 64 --model.model.latent_noise 0.08 --model.model.phys_cond true ;;
+    8) fit_test phys_r64-s0            configs/model/vit_ae.yaml "${BASE[@]}" "${VITS[@]}" \
+           --model.model.latent_channels 16 --model.model.phys_cond true ;;
     *) echo "unknown SLURM_ARRAY_TASK_ID=$SLURM_ARRAY_TASK_ID" >&2; exit 1 ;;
 esac
