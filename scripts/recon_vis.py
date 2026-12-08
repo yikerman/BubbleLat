@@ -1,15 +1,19 @@
 """Qualitative test-frame reconstruction visualization across 64x autoencoders.
 
-Loads three trained 64x checkpoints (ConvAE raw, ViT-Tiny raw, ViT-S p16 + GradMSE on tanh:0.5),
-reconstructs selected held-out test frames from the 128x128 cache, and writes side-by-side
-4-field panels with per-channel PSNR (dB), VRMSE, and vapor-mask IoU:
-  figures/recon.png            Saturated FC-72 (Twall_90, t=1053) — main paper
-  figures/recon_subcooled.png  Subcooled FC-72 (Twall_98, t=1330) — appendix
+Loads four trained 64x checkpoints (ConvAE raw, ViT-Tiny raw, ViT-S p16 + GradMSE, and
+ViT-S p16 + VRMSECombo on tanh:0.5), reconstructs two high-complexity held-out test frames
+from the 128x128 cache (or cached demo frames), and writes side-by-side 4-field panels
+with per-channel PSNR (dB), VRMSE, and vapor-mask IoU:
+  figures/recon.png            Subcooled LN2 (Twall_-154, t=1536) — main paper
+  figures/recon_saturated.png  Saturated R515B (Twall_35, t=644)  — appendix
 
-    uv run python scripts/recon_vis.py
+    uv run python scripts/recon_vis.py [--data-dir /pub/caoy44/bubblelat_cache_128]
 """
 
+import argparse
+import base64
 import json
+import zlib
 from pathlib import Path
 
 import matplotlib.pyplot as plt
@@ -17,6 +21,7 @@ import numpy as np
 import torch
 from matplotlib.colors import PowerNorm
 from scatter import INK, MUTED, SURFACE
+from scipy.ndimage import label
 
 from bubblelat.models import ConvAE, ViTAE
 
@@ -32,14 +37,19 @@ MODELS = [
     ("ViT-S p16 + GradMSE\n(64×, tanh:0.5)", ViTAE,
      {"patch_size": 16, "latent_channels": 16, "dim": 384, "depth": 6, "heads": 6},
      "outputs/ckpts_hpc3/vits_p16_grad.ckpt", "tanh:0.5"),
+    ("ViT-S p16 + VRMSE\n(64×, tanh:0.5)", ViTAE,
+     {"patch_size": 16, "latent_channels": 16, "dim": 384, "depth": 6, "heads": 6},
+     "outputs/ckpts_hpc3/vits_p16_vrmse.ckpt", "tanh:0.5"),
 ]
 
 FRAMES = [
-    ("PoolBoiling-Saturated-FC72-2D/Twall_90", 1053, "figures/recon.png",
-     "Held-out test frame: Saturated FC-72 ($T_{\\mathrm{wall}} = 90^\\circ$C, $t = 1053$)"),
-    ("PoolBoiling-Subcooled-FC72-2D/Twall_98", 1330, "figures/recon_subcooled.png",
-     "Held-out test frame: Subcooled FC-72 ($T_{\\mathrm{wall}} = 98^\\circ$C, $t = 1330$)"),
+    ("PoolBoiling-Subcooled-LN2-2D/Twall_-154", 1536, "figures/recon.png",
+     "Held-out test frame: Subcooled LN$_2$ ($T_{\\mathrm{wall}} = -154^\\circ$C, $t = 1536$)"),
+    ("PoolBoiling-Saturated-R515B-2D/Twall_35", 644, "figures/recon_saturated.png",
+     "Held-out test frame: Saturated R515B ($T_{\\mathrm{wall}} = 35^\\circ$C, $t = 644$)"),
 ]
+
+DEMO_CACHE = Path("outputs/test_frames_demo.json")
 
 
 def load_model(cls, kwargs: dict, ckpt_path: str, device: str) -> torch.nn.Module:
@@ -51,14 +61,29 @@ def load_model(cls, kwargs: dict, ckpt_path: str, device: str) -> torch.nn.Modul
     return model.to(device).eval()
 
 
-def load_frame(root: Path, run_id: str, frame_idx: int) -> tuple[torch.Tensor, dict]:
+def load_frame(root: Path | None, run_id: str, t_target: int) -> torch.Tensor:
     """Load one raw (4, 128, 128) frame in run units (temperature rescaled to theta in [0, 1])."""
-    p = root / f"{run_id}.npy"
-    meta = json.loads(p.with_suffix(".json").read_text())
-    x = torch.from_numpy(np.array(np.load(p, mmap_mode="r")[frame_idx], dtype=np.float32))
-    bulk, wall = float(meta["bulk_temp"]), float(meta["heater"]["wallTemp"])
-    x[1] = (x[1] - bulk) / (wall - bulk)
-    return x, meta
+    if root is not None and (root / f"{run_id}.npy").exists():
+        p = root / f"{run_id}.npy"
+        meta = json.loads(p.with_suffix(".json").read_text())
+        idx = meta["t"].index(t_target)
+        x = torch.from_numpy(np.array(np.load(p, mmap_mode="r")[idx], dtype=np.float32))
+        bulk, wall = float(meta["bulk_temp"]), float(meta["heater"]["wallTemp"])
+        x[1] = (x[1] - bulk) / (wall - bulk)
+        return x
+
+    if DEMO_CACHE.exists():
+        payload = json.loads(DEMO_CACHE.read_text())
+        for item in payload.values():
+            meta = item["meta"]
+            if meta["run"] == run_id and int(meta["t"]) == t_target:
+                raw = zlib.decompress(base64.b64decode(item["b64"]))
+                x = torch.from_numpy(np.frombuffer(raw, dtype=np.float32).reshape(4, 128, 128).copy())
+                bulk, wall = float(meta["bulk_temp"]), float(meta["wall_temp"])
+                x[1] = (x[1] - bulk) / (wall - bulk)
+                return x
+
+    raise FileNotFoundError(f"Frame ({run_id}, t={t_target}) not found in {root} or {DEMO_CACHE}")
 
 
 def reconstruct(model: torch.nn.Module, x_raw: torch.Tensor, dfun_transform: str | None,
@@ -118,14 +143,18 @@ def plot_frame(gt: torch.Tensor, recons: list[tuple[str, torch.Tensor, str | Non
     ]
     col_headers = ["Ground Truth"] + [name for name, _, _ in recons]
 
-    fig = plt.figure(figsize=(10.4, 9.6), facecolor=SURFACE)
-    gs = fig.add_gridspec(4, 5, width_ratios=[1, 1, 1, 1, 0.055],
-                          wspace=0.08, hspace=0.22, left=0.085, right=0.935, top=0.895, bottom=0.015)
+    ncols = 1 + len(recons)
+    fig = plt.figure(figsize=(12.4, 9.2), facecolor=SURFACE)
+    gs = fig.add_gridspec(4, ncols + 1, width_ratios=[1] * ncols + [0.06],
+                          wspace=0.07, hspace=0.23, left=0.07, right=0.945, top=0.895, bottom=0.015)
 
     print(f"\n=== {out_path} ({title}) ===")
     for r, (ylabel, cmap, vmin, vmax, dr, norm) in enumerate(row_specs):
         im_last = None
-        for c in range(4):
+        # Highlight best PSNR column per row in bold
+        psnrs = [psnr(cols_disp[c][r], gt_disp[r], data_range=dr) for c in range(1, ncols)]
+        best_c = 1 + int(np.argmax(psnrs))
+        for c in range(ncols):
             ax = fig.add_subplot(gs[r, c])
             img = cols_disp[c][r]
             if norm is not None:
@@ -147,17 +176,19 @@ def plot_frame(gt: torch.Tensor, recons: list[tuple[str, torch.Tensor, str | Non
                 sp.set_linewidth(0.7)
 
             if r == 0:
-                ax.set_title(col_headers[c], fontsize=10, fontweight="bold" if c in (0, 3) else "normal",
-                             pad=16)
+                ax.set_title(col_headers[c], fontsize=9.3,
+                             fontweight="bold" if c in (0, ncols - 1) else "normal", pad=16)
 
             if c == 0:
-                ax.set_ylabel(ylabel, fontsize=9.5, labelpad=6)
+                ax.set_ylabel(ylabel, fontsize=9.2, labelpad=6)
                 if r == 0:
-                    ax.text(0.5, 1.03, f"vapor frac. {(gt_np[0] > 0).mean():.3f}",
+                    vap = gt_np[0] > 0
+                    _, n_bub = label(vap)
+                    ax.text(0.5, 1.03, f"vf {vap.mean():.3f} · {n_bub} bubbles",
                             transform=ax.transAxes, ha="center", va="bottom",
-                            fontsize=8.2, color=MUTED)
+                            fontsize=7.9, color=MUTED)
             else:
-                p_val = psnr(img, gt_disp[r], data_range=dr)
+                p_val = psnrs[c - 1]
                 v_val = vrmse(img, gt_disp[r])
                 if r == 0:
                     iou = vapor_iou(recons[c - 1][1][0].numpy(), gt_np[0])
@@ -167,26 +198,34 @@ def plot_frame(gt: torch.Tensor, recons: list[tuple[str, torch.Tensor, str | Non
                     badge = f"{p_val:.1f} dB · VRMSE {v_val:.2f}"
                     print(f"  {col_headers[c].replace(chr(10), ' '):36s} ch{r}:    PSNR={p_val:.2f} dB, VRMSE={v_val:.3f}")
                 ax.text(0.5, 1.025, badge, transform=ax.transAxes, ha="center", va="bottom",
-                        fontsize=8.2, color=INK if c == 3 else MUTED,
-                        fontweight="bold" if c == 3 else "normal")
+                        fontsize=7.9, color=INK if c == best_c else MUTED,
+                        fontweight="bold" if c == best_c else "normal")
 
-        cax = fig.add_subplot(gs[r, 4])
+        cax = fig.add_subplot(gs[r, ncols])
         cb = fig.colorbar(im_last, cax=cax)
         cb.outline.set_edgecolor("#d0cfc7")
         cb.ax.tick_params(labelsize=8, length=2.5)
 
-    fig.suptitle(title, x=0.085, y=0.975, ha="left", fontsize=11.5, fontweight="bold")
+    fig.suptitle(title, x=0.07, y=0.975, ha="left", fontsize=11.5, fontweight="bold")
     fig.savefig(out_path, dpi=220)
     plt.close(fig)
     print(f"wrote {out_path}")
 
 
 def main() -> None:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--data-dir", type=Path, default=None,
+                        help="Path to 128x128 cache (defaults to /pub/caoy44/bubblelat_cache_128 or data/mini)")
+    args = parser.parse_args()
+    root = args.data_dir
+    if root is None:
+        hpc_root = Path("/pub/caoy44/bubblelat_cache_128")
+        root = hpc_root if hpc_root.exists() else Path("data/mini")
+
     device = "cuda" if torch.cuda.is_available() else "cpu"
-    root = Path("data/mini")
     loaded = [(name, load_model(cls, kw, ckpt, device), tfm) for name, cls, kw, ckpt, tfm in MODELS]
-    for run_id, idx, out_path, title in FRAMES:
-        gt, _ = load_frame(root, run_id, idx)
+    for run_id, t_target, out_path, title in FRAMES:
+        gt = load_frame(root, run_id, t_target)
         recons = [(name, reconstruct(m, gt, tfm, device), tfm) for name, m, tfm in loaded]
         plot_frame(gt, recons, out_path, title)
 

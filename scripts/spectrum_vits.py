@@ -19,14 +19,12 @@ TITLES = {"temperature": "Temperature θ", "velx": "Horizontal velocity u",
 
 # (key_matcher, label, color, linestyle, linewidth)
 SERIES = [
-    ("pod", "POD", BASE, "-.", 1.6),
-    ("convae", "ConvAE (raw, p8)", CNN, "-", 1.8),
+    ("pod", "POD", BASE, "-.", 1.5),
+    ("convae", "ConvAE (raw, p8)", CNN, "-", 1.7),
     ("vitae_raw", "ViT-Tiny (raw, p8)", VIT, ":", 1.8),
-    ("vit_p16/vits_p8", "ViT-S p8 (4×16×16)", "#f59e0b", "--", 1.7),
-    ("vit_recon/vits_p16", "ViT-S p16 MSE (16×8×8)", VIT, "-", 1.8),
-    ("vit_p16/vits_p16_grad", "ViT-S p16 + GradMSE", "#b91c1c", "-", 2.3),
+    ("vit_p16/vits_p16_grad", "ViT-S p16 + GradMSE", "#b91c1c", "-", 2.1),
     ("vit_p16/vits_p16_l1mse", "ViT-S p16 + L1MSE", "#7c3aed", "--", 1.8),
-    ("vit_p16/vits_p32", "ViT-S p32 (64×4×4)", "#6b7280", ":", 1.6),
+    ("vit_highfreq/vits_p16_vrmse", "ViT-S p16 + VRMSECombo", "#1d4ed8", "-", 2.3),
 ]
 
 
@@ -103,8 +101,8 @@ def main() -> None:
     axes[0].set_ylim(0.015, 1.25)
 
     handles, labels = axes[0].get_legend_handles_labels()
-    fig.legend(handles, labels, loc="outside lower center", ncol=4, frameon=False,
-               columnspacing=1.2, handletextpad=0.4, fontsize=9.5)
+    fig.legend(handles, labels, loc="outside lower center", ncol=3, frameon=False,
+               columnspacing=1.5, handletextpad=0.5, fontsize=9.5)
     fig.suptitle("64× per-field reconstruction error by wavenumber (Stage 1 baselines vs. Stage 2 ViT-S)",
                  x=0.01, ha="left", fontsize=11.5)
     fig.savefig("figures/spectrum_vits.png", dpi=200)

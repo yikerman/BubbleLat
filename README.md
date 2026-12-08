@@ -18,7 +18,7 @@ physical-unit reconstruction, and latent quality (linear readout and diffusabili
 | `bubblelat/cli.py` | `bubblelat` LightningCLI entry point and automatic wandb run naming |
 | `configs/` | `base.yaml` (shared trainer/data), `hpc3.yaml` (cluster overrides), `configs/model/*.yaml` |
 | `scripts/*.slurm` | Slurm jobs on HPC3 (`common.sh` provides `evaluate`, `fit_test`, `probe`) |
-| `scripts/{scatter,spectrum,spectrum_vits,cost,ablation,recon_vis,tables}.py` | reproduce paper figures (`figures/*.png`) and result tables from wandb & checkpoints |
+| `scripts/{pipeline,scatter,spectrum,spectrum_vits,cost,ablation,recon_vis,tables}.py` | reproduce paper figures (`figures/*.png`) and result tables from wandb & checkpoints |
 | `paper/` | report (`paper/main.tex`, `paper/refs.bib`) |
 
 ## Setup & local smoke test
@@ -70,16 +70,36 @@ sbatch scripts/vit_highfreq.slurm
 sbatch scripts/reprobe.slurm
 ```
 
+For Stage 3, first train the symmetric ViT-S ratio sweep and evaluate its frozen latents.
+The 64× reference and cross-backbone controls also need their Stage 1 and 2 checkpoints.
+The follow-up uses the same generation budget for four autoencoder variants at 32× and 16×
+and a physics-conditioned ViT-S at 64×. Pass `--array=8` to both follow-up submissions
+to run the 64× comparison on its own.
+
+```bash
+ratio_job=$(sbatch --parsable scripts/vit_ratio.slurm)
+sbatch --dependency=afterok:"$ratio_job" scripts/diffusability.slurm
+variant_job=$(sbatch --parsable scripts/vit_asym_phys.slurm)
+sbatch --dependency=afterok:"$variant_job" scripts/diffusability_asym_phys.slurm
+```
+
+Each evaluation writes a metrics JSON and a sample archive to `outputs/diffusability/`.
+With both evaluation arrays' files in that directory, regenerate the compression sweep,
+sample grid, and matched-ratio physics-hint and architecture figures locally with
+`uv run python scripts/eval_diffusability.py --merge-dir outputs/diffusability`.
+
 Generate all figures and tables from the finished wandb runs (and local GPU for `cost.py`):
 
 ```bash
+uv run python scripts/pipeline.py     # figures/pipeline.png (requires the 8× sweep JSON and sample archive)
+uv run python scripts/arch_settled.py # figures/arch_settled.png (settled Stage 2 ViT-S schematic)
 uv run python scripts/scatter.py      # figures/scatter.png, figures/scatter64.png
 uv run python scripts/spectrum.py     # figures/spectrum.png (pass field names e.g. `dfun` for single-field)
 uv run python scripts/spectrum_vits.py # figures/spectrum_vits.png (64x per-field Stage 1 vs Stage 2 ViT-S)
 uv run python scripts/cost.py         # figures/cost.png
 uv run python scripts/ablation.py     # figures/ablation.png
-uv run python scripts/recon_vis.py    # figures/recon.png, figures/recon_subcooled.png (from 64x ckpts)
-uv run python scripts/tables.py       # full recon, spectral, vapor IoU, probe, and Wave 1-3 tables
+uv run python scripts/recon_vis.py    # figures/recon.png, figures/recon_saturated.png (from 64x ckpts)
+uv run python scripts/tables.py       # full recon, spectral, vapor IoU, probe, and Wave 1-4 tables
 ```
 
 ## Extending

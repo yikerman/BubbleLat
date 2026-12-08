@@ -11,18 +11,19 @@
 \usepackage{placeins}
 \usepackage[numbers,sort&compress]{natbib}
 \usepackage[hidelinks]{hyperref}
-\usepackage{cleveref}
+\usepackage[capitalize,noabbrev]{cleveref}
+\crefname{appendix}{Appendix}{Appendices}
 
-\graphicspath{{../figures/}}  % written by scripts/{scatter,spectrum,cost,ablation,recon_vis}.py
-\newcommand{\todo}[1]{\textcolor{red}{[TODO: #1]}}
-\setlist[itemize,enumerate]{nosep,leftmargin=1.5em,topsep=3pt}
+\graphicspath{{../figures/}}  % scripts/{pipeline,arch_settled,scatter,spectrum,spectrum_vits,cost,ablation,recon_vis,eval_diffusability}.py
+\setlist[itemize,enumerate]{itemsep=2pt,topsep=4pt,leftmargin=1.5em}
+\linespread{1.03}
 \renewcommand{\topfraction}{0.90}
 \renewcommand{\bottomfraction}{0.80}
 \renewcommand{\textfraction}{0.07}
 \renewcommand{\floatpagefraction}{0.75}
 
-\title{Better Reconstruction, Less Readable Latents:\\
-Compressing Boiling Simulations with CNN and Transformer Autoencoders}
+\title{Designing Autoencoders for Multiphase Boiling:\\
+Backbone Selection, Reconstruction, and Latent Diffusability}
 \author{Yi Cao\\Department of Electrical Engineering and Computer Science\\University of California, Irvine}
 \date{December 2026}
 
@@ -30,377 +31,597 @@ Compressing Boiling Simulations with CNN and Transformer Autoencoders}
 \maketitle
 
 \begin{abstract}
-Latent physics emulators typically select autoencoders by reconstruction error alone, yet it is
-unclear whether lower pixel error produces a better latent space. On BubbleML 2.0 pool-boiling
-simulations (94 runs, 176k frames), we follow a structured three-stage evaluation at $64\times$
-compression (1,024 latent scalars). First, we benchmark CNN (\emph{ConvAE}) and transformer
-(\emph{ViTAE}, \emph{ViTVAE}) autoencoders against POD and downsampling to filter the strongest
-architecture family: raw-field ViTAE beats ConvAE on every reconstruction metric (mean VRMSE
-$0.191$ vs.\ $0.209$; vapor IoU $0.710$ vs.\ $0.625$) at matched FLOPs and $64\%$ peak memory, yet
-yields a much less linearly readable latent ($T_\text{wall}$ $R^2=0.551$ vs.\ $0.713$; Spearman
-$\rho=+0.66$). Second, we build a physically sane ViTAE reconstruction baseline via controlled
-ablations: bounding the signed distance field ($\tanh(\texttt{dfun}/0.5)$) and reallocating the
-1,024 scalars to channel-rich $(16,8,8)$ tokens unlock a ViT-S backbone with gradient loss
-($2.90$~GFLOP/frame), cutting flow-field VRMSE by $\sim$20\%, lifting vapor IoU to $0.893$, and
-more than doubling linear vapor-map IoU ($0.319 \to 0.657$). Third, \todo{summarize diffusability
-on top of the locked-in baseline.}
+Latent generative models for fluid dynamics compress each simulation frame with an autoencoder
+before modeling dynamics in the compressed space, yet autoencoder design for sharp-interface
+multiphase flows remains underexplored. On the 2D pool-boiling simulations of BubbleML~2.0 (94
+runs, 176k frames), we conduct a structured three-stage study of learned spatial compression
+spanning backbone efficiency, systematic reconstruction ablations, and empirical latent
+diffusability. First, benchmarking classical (Downsample, POD), convolutional (\emph{ConvAE}), and
+attention (\emph{ViTAE}, \emph{ViTVAE}) compressors at $64\times$ (1,024 scalars) selects the vision
+transformer as the most expressive and memory-efficient backbone: it beats ConvAE across every
+field and wavenumber band at matched compute ($2.27$ vs.\ $2.31$~GFLOP/frame) and $64\%$ peak
+memory, while a preliminary linear-probe check hints that reconstruction alone does not determine
+latent quality. Second, controlled ablations establish a strong 64-token ViT-S $(16,8,8)$ baseline
+($2.90$~GFLOP/frame): bounding the signed distance field ($\tanh(\texttt{dfun}/0.5)$) and applying
+affine-invariant per-frame \texttt{VRMSECombo} loss push temperature VRMSE to $0.184$ and vapor IoU
+to $0.909$ while eliminating patch artifacts. Third, sweeping compression from $512\times$ to
+$8\times$ at fixed 64 tokens alongside $64\times$ cross-backbone controls---evaluated via black-box
+manifold/spectral geometry and a fixed-budget conditional Flow-Matching transformer
+(\emph{LatentDiT}, 16.9\,M parameters)---reveals a sharp reconstruction--diffusability U-curve.
+While paired VRMSE, linear probes, and held-out Flow-Matching MSE all improve monotonically to
+$8\times$, physical generation quality peaks at $32\times$--$64\times$ (physical Fr\'echet
+distance $3.50$ and $5.75$, vs.\ $13.54$ for ConvAE and $9.37$ for ViTVAE $\beta=0.1$) before
+collapsing to $46.37$ at $8\times$. Manifold dimension/folding predicts the DiT modeling gap
+($\rho \ge +0.90$), while high-wavenumber encoder sensitivity $\eta(16)$ directly tracks the
+generative U-curve within the symmetric sweep ($\rho = +0.86$ to $+0.93$). At $16\times$,
+conditioning the autoencoder on run physics lowers generated physical Fr\'echet distance from
+$15.85$ to $3.55$ despite higher reconstruction error.
 \end{abstract}
 
 \section{Introduction}
-Neural emulators of fluid flow increasingly operate in a learned latent space: an autoencoder
-compresses each high-dimensional physical state, and a generative or autoregressive model evolves
-the compressed code \citep{rombach2022ldm,rozet2025lost,solera2024betavae}. In practice, the
-autoencoder is almost always selected by pixel-level reconstruction error. Yet
-\citet{rozet2025lost} observed that latent emulation accuracy can hold up under aggressive
-compression even as reconstruction degrades, implying that reconstruction error is an imperfect
-proxy for downstream latent quality.
+Neural emulators of partial differential equations increasingly separate spatial compression from
+temporal or generative modeling: an autoencoder maps each physical state into a compact latent
+code, and a downstream model predicts or samples in latent space
+\citep{rombach2022ldm,rozet2025lost,solera2024betavae}. In scientific domains, however, the
+autoencoder is rarely studied systematically. Multiphase pool boiling is a demanding testbed: each
+frame of BubbleML~2.0 couples a signed distance field (\texttt{dfun}), temperature, and velocity
+$(u, v)$ \citep{hassan2023bubbleml,bubbleformer2025}. Sharp phase boundaries, tiny detaching
+bubbles, and thin thermal boundary layers punish naive compressors, while downstream generative
+models require a compact, well-behaved latent space \citep{skorokhodov2025diffusability}.
 
-Multiphase boiling makes this tension unusually sharp. Each frame of a 2D pool-boiling simulation
-couples four physical fields---a signed distance field to the liquid--vapor interface
-(\texttt{dfun}), temperature, and velocity $(u, v)$ \citep{hassan2023bubbleml,bubbleformer2025}.
-Macroscopic physics (bubble count, vapor fraction, interface length, and heater superheat) is
-low-dimensional, yet sharp phase boundaries and thin thermal boundary layers amplify raw pixel
-errors. We systematically benchmark classical and learned compressors on BubbleML 2.0 along three
-axes: physical-unit reconstruction (VRMSE, spectral error, vapor-mask IoU, PSNR), computational
-cost (parameters, FLOPs, peak memory, throughput), and latent quality (linear readout probes
-\citep{alain2016probes} and diffusability \citep{skorokhodov2025diffusability}).
-
-\paragraph{Overview and contributions.} Rather than testing ad-hoc heuristics, we organize our
-study at fixed $64\times$ compression (1,024 latent scalars) into three sequential stages:
+Does a code that reconstructs an observed boiling frame accurately also let a generator
+draw realistic new frames for the same fluid regime and wall temperature?
+\Cref{fig:pipeline} shows how we evaluate these two uses of a single decoder.
+We organize our investigation into three controlled
+stages (anchoring Stages~1--2 at $64\times$ compression, 1,024 latent scalars, before sweeping
+$512\times$--$8\times$ in Stage~3):
 \begin{enumerate}
-  \item \textbf{Stage 1 --- Selecting the architecture family (\cref{sec:stage1}):} Comparing
-        Downsample, POD, ConvAE, ViTAE, and ViTVAE under raw-field MSE shows that global visual
-        attention (\emph{ViTAE}) beats convolutions (\emph{ConvAE}) on every reconstruction metric
-        with $36\%$ less peak memory at matched FLOPs, filtering our focus to attention. Yet linear
-        probing with untrained controls \citep{hewitt2019control} uncovers a sharp caveat: raw
-        ViTAE is far less linearly readable than ConvAE (Spearman $\rho=+0.66$; training lifts
-        ConvAE readout $+0.188$ $R^2$ vs.\ $+0.016$ for raw ViTAE).
-  \item \textbf{Stage 2 --- Building a sane reconstruction baseline (\cref{sec:stage2}):} Three
-        waves of controlled ViTAE ablations show that bounding the signed distance field
-        ($\tanh(\texttt{dfun}/0.5)$) and reallocating 1,024 scalars to channel-rich $(16,8,8)$
-        tokens ($64$ tokens) unlock ViT-S with spatial gradient loss at ConvAE-like compute
-        ($2.90$~GFLOP/frame)---cutting flow-field VRMSE by $17$--$23\%$, raising vapor IoU to
-        $0.893$, eliminating patch seams and bubble merging qualitatively, and recovering most of
-        the linear-readout gap ($0.797$ scalar $R^2$, $0.657$ linear vapor-map IoU).
-  \item \textbf{Stage 3 --- Latent diffusability (\cref{sec:stage3}, in progress):} Evaluating
-        label-free latent geometry, downstream diffusion, and bottleneck regularizers directly on
-        top of the locked-in 64-token reconstruction baseline.
+  \item \textbf{Stage 1 --- Backbone Selection (\cref{sec:stage1}):} Compare classical,
+        convolutional, and attention autoencoders on physical-unit reconstruction and compute/memory
+        cost to filter out the most expressive and efficient backbone, alongside a brief initial
+        linear-probe check.
+  \item \textbf{Stage 2 --- Building a Sane Reconstruction Baseline (\cref{sec:stage2}):} Diagnose
+        and improve the winning attention backbone via controlled ablations over physical field
+        representation, latent aspect ratio, model scale, training losses, and decoder design,
+        verified across wavenumber bands and qualitative test frames.
+  \item \textbf{Stage 3 --- Diffusability vs.\ Reconstruction (\cref{sec:stage3}):} Sweep
+        compression from $512\times$ to $8\times$ on our settled 64-token ViT-S backbone alongside
+        $64\times$ cross-architecture controls, pairing black-box manifold and spectral diagnostics
+        with a fixed-budget conditional Flow-Matching DiT to map the reconstruction--diffusability
+        tradeoff and test which proxies actually predict generative fidelity.
 \end{enumerate}
-
-\section{Related Work}
-\paragraph{Latent compression for fluid dynamics.}
-Classical reduced-order models project flow fields onto POD modes \citep{baldi1989pca}, which are
-MSE-optimal among linear maps but smooth out sharp moving interfaces. Learned latent models pair
-convolutional or variational autoencoders with transformers or diffusion models for turbulence and
-PDE emulation \citep{solera2024betavae,rozet2025lost,rombach2022ldm}. On boiling specifically,
-BubbleML 1.0/2.0 \citep{hassan2023bubbleml,bubbleformer2025} established multiphase pool-boiling
-benchmarks evaluated primarily in pixel space via VRMSE and spectral error \citep{ohana2024well}.
-Our work isolates the autoencoder stage on BubbleML 2.0 and tests whether pixel reconstruction
-predicts latent readability and generative suitability.
-
-\paragraph{Probing and diffusability of learned latents.}
-Linear probes \citep{alain2016probes} paired with untrained-network controls
-\citep{hewitt2019control} measure how much physical information is linearly accessible versus
-merely present for a nonlinear decoder. Separately, recent work on latent diffusion shows that
-autoencoders with lower reconstruction error can still be harder to diffuse due to unbounded
-outliers or high-frequency latent roughness \citep{skorokhodov2025diffusability,rozet2025lost}.
-We combine both perspectives on multiphase physics, establishing the strongest $64\times$
-reconstruction baseline first before targeting diffusability.
-
-\section{Experimental Setup}
-
-\subsection{Dataset and Run-Level Splits}
-We use the 2D pool-boiling simulations of BubbleML 2.0 \citep{bubbleformer2025}: 94 runs across
-five fluid/regime directories---saturated and subcooled FC-72 (20+20 runs), saturated and
-subcooled LN2 (17+17), and saturated R515B (20)---where each run varies the heater wall
-temperature (full breakdown in \cref{app:setup}). Every frame holds four fields (\texttt{dfun},
-temperature, $u$, $v$), average-pooled from $512^2$ to $128^2$ in fp32. Dropping the first 100
-transient frames leaves 176,104 frames.
-
-Because adjacent frames are nearly identical, splits are strictly \emph{by run}. Within each
-directory, runs are sorted by wall temperature and assigned to validation at $i \equiv 1 \pmod 5$
-(20 runs, 37,680 frames), test at $i \equiv 3 \pmod 5$ (18 runs, 32,920 frames), and training
-otherwise (56 runs, 105,504 frames). Extremes stay in training, so held-out runs test wall-temp.\
-interpolation. Because working fluids sit $\sim$250\,K apart, temperature is rescaled per run to
-$\theta = (T - T_\text{bulk}) / (T_\text{wall} - T_\text{bulk}) \in [0, 1]$ before global
-training-split standardization; models and probes can infer wall superheat and fluid identity only
-from flow structure.
-
-\subsection{Models, Losses, and Ablation Grid}
-All $64\times$ learned models compress a $4\times128\times128$ frame to 1,024 latent scalars
-(default shape $4\times16\times16$):
-\begin{itemize}
-  \item \textbf{ConvAE:} three stages of two $3\times3$ convolutions (GroupNorm, GELU; widths
-        32, 64, 128) with $2\times2$ average pooling and a mirrored nearest-neighbor decoder
-        (varying pooling stages 1--4 for $4\times$--$256\times$).
-  \item \textbf{ViTAE / ViTVAE:} MAE-style vision transformer \citep{he2022mae,dosovitskiy2021vit}
-        without masking; $p\times p$ patch embedding (default $p=8$), symmetric pre-norm encoder and
-        decoder blocks (default ViT-Tiny: $d=192, L=4, h=3$), 2D sin-cos position embeddings, and
-        linear latent projection. \emph{ViTVAE} adds a diagonal Gaussian posterior trained with
-        $\text{MSE} + \beta\,\mathrm{KL}(q(z\mid x)\,\|\,\mathcal N(0,I))$ \citep{higgins2017beta}
-        (nats per input element); evaluation uses the posterior mean.
-  \item \textbf{Baselines:} \emph{Downsample} (average-pool / nearest-upsample) and \emph{POD}
-        (top-$r$ SVD modes fitted on 8,192 training frames \citep{baldi1989pca}).
-\end{itemize}
-Learned models minimize normalized MSE with AdamW ($\text{lr}=10^{-3}$, cosine decay to zero, batch
-32, 50 epochs, fp32) on one NVIDIA A30 GPU. Main baselines use 3 seeds (1 for ViTVAE $\beta=0.1$).
-In Stage~2 (\cref{sec:stage2}), we screen 1-seed ViTAE variants at fixed $64\times$ across
-(a)~zero-level-preserving SDF transforms $\mathrm{clip}(\texttt{dfun}/s,-1,1)$ and
-$\tanh(\texttt{dfun}/s)$ applied before standardization, (b)~symmetric field subsets and losses
-(\texttt{L1}, weighted MSE, $\texttt{GradMSE}=\text{MSE}+\text{MSE}(\nabla\hat x,\nabla x)$,
-$\texttt{L1MSE}=\text{MSE}+0.5\,\text{L1}$,
-$\texttt{SpectralMSE}=\text{MSE}+0.25\,\|\mathcal{F}(\hat x-x)\|_1$), (c)~latent shapes
-$(C_z,H_z,W_z)\in\{(1,32,32),(4,16,16),(16,8,8),(64,4,4)\}$ via $p\in\{4,8,16,32\}$, and
-(d)~backbone scales ViT-Tiny ($3.7$\,M), ViT-S ($d=384,L=6,h=6$, $22.1$\,M, $\text{lr}=5\times10^{-4}$),
-and ViT-B ($d=512,L=8,h=8$, $51.5$\,M, $\text{lr}=3\times10^{-4}$). Because monotonic
-zero-level-preserving transforms preserve $\texttt{dfun}>0$ and leave $(T,u,v)$ unchanged,
-flow-field VRMSE, vapor-mask IoU, and all probes stay strictly comparable across SDF variants.
-
-\subsection{Evaluation Protocol}
-\paragraph{Reconstruction.} Computed in physical units on all 18 test runs: per-field VRMSE
-\citep{ohana2024well}, relative spectral error $\sqrt{P_\text{err}(k)/P_\text{true}(k)}$ binned
-into low ($k\in[1,4)$), mid ($[4,16)$), and high ($[16,64]$) wavenumber bands, vapor-mask IoU
-($\texttt{dfun}>0$), and per-frame PSNR ($20\log_{10}(\mathrm{range}(y)/\mathrm{RMSE})$) for
-qualitative inspection.
-
-\paragraph{Linear readout.} We freeze each encoder, flatten latents on every 8th frame, fit ridge
-regression on training runs (25 scale-invariant penalties tuned on validation), and evaluate on test
-runs: four scalar $R^2$ targets (vapor fraction, interface length, 4-connected bubble count, and
-within-directory standardized $T_\text{wall}$), fluid classification accuracy, and a $32\times32$
-linear \emph{vapor-map probe} (IoU at $0.5$) compared against the same metric on the model's own
-decoder output (``decoder IoU''). Untrained ConvAE and ViTAE encoders serve as architecture
-controls \citep{hewitt2019control}.
-
-\paragraph{Diffusability.} \todo{Finalize protocol: label-free geometry (TwoNN intrinsic dimension
-\citep{facco2017twonn}, RankMe \citep{garrido2023rankme}), latent spectral roughness and decoder
-noise robustness \citep{skorokhodov2025diffusability}, and downstream latent diffusion +
-regularization \citep{rozet2025lost}.}
-
-\section{Results}
-
-\subsection{Stage 1: Selecting the Architecture Family}
-\label{sec:stage1}
-
-\paragraph{Reconstruction and computational cost.}
-We first compare all candidate compressor families under the standard raw-field MSE setup
-(\cref{tab:stage1}, \cref{fig:spectrum}, \cref{fig:cost}; full $4\times$--$256\times$ sweep in
-\cref{app:recon}). Across every compression ratio, learned autoencoders outperform Downsample and
-POD on mean VRMSE, with ConvAE error scaling $1.6$--$2\times$ per $4\times$ compression step. At
-$64\times$ ($(4,16,16)$ latent), global visual attention wins decisively: ViTAE beats ConvAE on
-every field---most sharply on \texttt{dfun} ($0.077$ vs.\ $0.109$, raising vapor IoU from $0.625$ to
-$0.710$)---and across every spectral band, especially mid-wavenumbers ($k\in[4,16]$) where bubble
-shapes live (\cref{fig:spectrum}). Mild KL regularization ($\beta=0.01$) edges slightly lower
-($0.189$ mean VRMSE, $0.714$ IoU).
-
-Crucially, \cref{fig:cost} shows that ViTAE wins at \emph{matched compute and lower memory}:
-despite $8\times$ more parameters than ConvAE ($3.66$\,M vs.\ $0.45$\,M), forward compute is
-identical ($2.27$ vs.\ $2.31$~GFLOP/frame) and peak training memory drops $36\%$ ($0.88$ vs.\
-$1.38$~GiB) because intermediate activations live on 256 tokens rather than $128\times128$ feature
-maps. On reconstruction and systems efficiency alike, attention is the clear architecture family to
-carry forward.
-
-\paragraph{The linear-readout caveat.}
-Before scaling ViTAE, however, linear probing exposes a striking flaw in the naive raw-field
-baseline (\cref{fig:scatter}; complete per-target scores in \cref{app:probe}). Across all
-compression ratios ($4\times$--$256\times$, 14 models), stronger compression degrades both
-reconstruction and readout (Spearman $\rho=-0.56$). At fixed $64\times$, the ranking
-\emph{reverses} ($\rho=+0.66$ over the 6 baselines): raw ViTAE reconstructs best yet trails ConvAE
-on every linear probe, most sharply on $T_\text{wall}$ ($0.551$ vs.\ $0.713$) and vapor fraction
-($0.868$ vs.\ $0.940$). \Cref{fig:scatter}(b) rules out information loss: ViTAE's decoder recovers
-the $32\times32$ vapor map far better than ConvAE ($0.717$ vs.\ $0.632$), whereas a linear probe
-trails ($0.319$ vs.\ $0.338$). Untrained-encoder controls (dashed arrows) confirm this is induced
-by training: training lifts ConvAE's mean scalar readout from $0.641$ to $0.829$ ($+0.188$),
-whereas raw ViTAE moves almost horizontally ($0.740 \to 0.756$, $+0.016$; vapor fraction drops
-$0.891 \to 0.868$), and mild KL ($\beta \in \{0.01, 0.1\}$) does not help. Thus, Stage~1 filters the backbone down to \textbf{attention (\emph{ViTAE})}, while showing that the naive raw-field
-$(4,16,16)$ setup is not yet a satisfactory baseline.
-
-\begin{table}[t]
-\centering\footnotesize
-\setlength{\tabcolsep}{3.6pt}
-\caption{Stage~1 architecture comparison at $64\times$ (1,024 latent scalars, raw fields, MSE;
-test-split 3-seed means, VRMSE std $\le 0.004$, $R^2$ std $\le 0.017$). Full $4\times$--$256\times$
-and per-target probe tables appear in \cref{app:recon,app:probe}.}
-\label{tab:stage1}
-\begin{tabular}{lcrrrrrrrrrr}
-\toprule
-& & & \multicolumn{4}{c}{VRMSE ($\downarrow$)} & \multicolumn{1}{c}{Vapor} & \multicolumn{2}{c}{Scalar ($R^2 \uparrow$)} & \multicolumn{2}{c}{Map IoU ($\uparrow$)} \\
-\cmidrule(lr){4-7}\cmidrule(lr){8-8}\cmidrule(lr){9-10}\cmidrule(lr){11-12}
-Model ($64\times$) & Latent & GFLOP & \texttt{dfun} & temp. & $u$ & $v$ & IoU & mean & $T_\text{wall}$ & lin. & dec. \\
-\midrule
-Downsample            & $(4,16,16)$ & 0.00 & 0.180 & 0.758 & 0.485 & 0.440 & 0.411 & 0.771 & 0.670 & 0.291 & 0.444 \\
-POD                   & $(1024,)$   & 0.13 & 0.147 & 0.299 & 0.277 & 0.250 & 0.478 & 0.765 & 0.606 & 0.316 & 0.479 \\
-ConvAE                & $(4,16,16)$ & 2.31 & 0.109 & 0.276 & 0.238 & 0.212 & 0.625 & \textbf{0.829} & \textbf{0.713} & \textbf{0.338} & 0.632 \\
-ViTAE                 & $(4,16,16)$ & 2.27 & \textbf{0.077} & 0.254 & 0.232 & 0.202 & 0.710 & 0.756 & 0.551 & 0.319 & 0.717 \\
-ViTVAE ($\beta=0.01$) & $(4,16,16)$ & 2.27 & \textbf{0.077} & \textbf{0.250} & \textbf{0.230} & \textbf{0.200} & \textbf{0.714} & 0.756 & 0.548 & 0.323 & \textbf{0.721} \\
-\bottomrule
-\end{tabular}
-\end{table}
 
 \begin{figure}[t]
 \centering
-\includegraphics[width=\linewidth]{spectrum.png}
-\caption{Relative reconstruction error by wavenumber shell (mean over all 4 fields; $1.0$ = scale
-lost). POD best preserves $k\le 3$; at $64\times$, ViTAE improves over ConvAE across all bands,
-most clearly in the mid-wavenumber bubble scale ($k\in[4,16]$).}
-\label{fig:spectrum}
+\includegraphics[width=\linewidth]{pipeline.png}
+\caption{Two ways to use the same frozen $8\times$ decoder. The encoder compresses an observed
+frame (top). The conditional flow model draws a new code for the same run conditions (bottom).
+Images show the temperature channel for held-out subcooled liquid nitrogen at
+$T_{\mathrm{wall}}=-164^\circ$C on a common color scale. Physical-feature Fr\'echet distance
+(PhysFD) compares 1,152 decoded frames with the held-out simulations using 18 physical
+features. Lower is better.}
+\label{fig:pipeline}
 \end{figure}
+
+\section{Related Work}
+\paragraph{Latent compression for fluids and boiling.}
+Linear reduced-order models based on POD \citep{baldi1989pca} are MSE-optimal in pixel space but
+smear moving phase boundaries. Learned autoencoders paired with transformers or diffusion models
+have enabled competitive reduced-order modeling and PDE emulation
+\citep{solera2024betavae,rozet2025lost,rombach2022ldm}. Notably, \citet{rozet2025lost} showed that
+latent diffusion emulators tolerate aggressive compression even as pixel reconstruction degrades,
+motivating closer attention to what makes a physical latent space effective. For multiphase flow,
+BubbleML~1.0/2.0 \citep{hassan2023bubbleml,bubbleformer2025} established pool-boiling benchmarks
+scored by VRMSE and spectral error \citep{ohana2024well}; we isolate and systematically optimize
+the autoencoder stage on BubbleML~2.0.
+
+\paragraph{Autoencoder quality, probing, and diffusability.}
+Linear probes \citep{alain2016probes} with untrained controls \citep{hewitt2019control} provide a
+fast sanity check on whether physical quantities are linearly accessible in a latent space, but
+downstream generative modeling depends on broader geometric and spectral properties of the code.
+\citet{skorokhodov2025diffusability} and \citet{kouzelis2025eqvae} showed that high-reconstruction
+autoencoders with wide bottlenecks often inject high-frequency latent roughness that impedes
+Flow-Matching and Diffusion Transformers \citep{lipman2023flowmatching,peebles2023dit}, while
+\citet{hansen2025vitok} and \citet{zheng2025rae} demonstrated that naive tokenizer scaling does not
+automatically improve generation. Our three-stage pipeline establishes a clean 64-token attention
+baseline first so Stage~3 can isolate reconstruction vs.\ empirical diffusability across compression
+ratios and backbones.
+
+\section{Experimental Setup and Formal Methodology}
+\label{sec:setup}
+
+\subsection{Dataset, Run-Level Splits, and Physical Transforms}
+We use the 2D pool-boiling cache of BubbleML~2.0 \citep{bubbleformer2025}: 94 simulation runs
+across five fluid/regime directories---saturated and subcooled FC-72 (20+20 runs), saturated and
+subcooled LN2 (17+17), and saturated R515B (20)---where each run varies the heater wall
+temperature (\cref{app:setup}). Every frame $x \in \mathbb{R}^{4 \times 128 \times 128}$ holds four
+fields (\texttt{dfun}, temperature, $u$, $v$), average-pooled from $512^2$ to $128^2$ in fp32;
+dropping the first 100 transient frames leaves 176,104 frames total.
+
+Splits are strictly \emph{by run} to prevent temporal leakage. Within each directory, runs are
+sorted by wall temperature and assigned to validation at $i \equiv 1 \pmod 5$ (20 runs, 37,680
+frames), test at $i \equiv 3 \pmod 5$ (18 runs, 32,920 frames), and training otherwise (56 runs,
+105,504 frames), keeping both temperature extremes in training. Because working fluids sit
+$\sim$250\,K apart, temperature is first rescaled per run to dimensionless superheat,
+\begin{equation}
+  \theta = \frac{T - T_\text{bulk}}{T_\text{wall} - T_\text{bulk}} \in [0, 1],
+  \qquad
+  \tilde{x}_c = \frac{\phi_c(x_c) - \mu_c}{\sigma_c},
+  \label{eq:norm}
+\end{equation}
+where $(\mu_c, \sigma_c)$ are training-split channel means and standard deviations computed after
+applying an optional point-wise phase-field transform $\phi_\texttt{dfun}$ to the signed distance
+field (identity in Stage~1; $\phi_\texttt{dfun}(d) = \tanh(d / 0.5)$ in our settled Stage~2
+baseline, which bounds far-field bulk liquid while strictly preserving the zero level set
+$\phi_\texttt{dfun}(d) > 0 \iff d > 0$; other tested transforms are documented in
+\cref{app:ablations}).
+
+\subsection{Architectures and Training Objectives}
+At $64\times$ compression, every learned autoencoder $(E, D)$ maps
+$\tilde{x} \in \mathbb{R}^{4\times 128\times 128}$ to a latent code $z = E(\tilde{x})$ of 1,024
+scalars and reconstructs $\hat{x} = D(z)$:
+\begin{itemize}
+  \item \textbf{Baselines:} \emph{Downsample} (average-pool / nearest-upsample) and \emph{POD}
+        (top-$r$ SVD modes fitted on 8,192 evenly spaced training frames \citep{baldi1989pca}).
+  \item \textbf{ConvAE:} three stages of two $3\times 3$ convolutions (GroupNorm, GELU; widths 32,
+        64, 128) with $2\times 2$ average pooling and a mirrored nearest-neighbor decoder (1--4
+        stages for the $4\times$--$256\times$ sweep).
+  \item \textbf{ViTAE / ViTVAE:} an MAE-style vision transformer
+        \citep{he2022mae,dosovitskiy2021vit} without masking, using $p\times p$ patch embedding,
+        symmetric pre-norm encoder/decoder blocks, 2D sin-cos position embeddings, linear latent
+        projection, and linear unpatchify. Stage~1 uses ViT-Tiny ($p=8$, $d=192, L=4, h=3$, latent
+        $(4,16,16)$), with \emph{ViTVAE} parameterizing
+        $q(z\mid\tilde{x}) = \mathcal{N}(\mu_\phi, \operatorname{diag}\sigma_\phi^2)$ and
+        evaluating at $\mu_\phi$; Stage~2 settles on ViT-S ($p=16$, $d=384, L=6, h=6$, latent
+        $(16,8,8)$).
+\end{itemize}
+All learned models train for 50 epochs in fp32 (batch size 32, AdamW with cosine decay to zero,
+one NVIDIA A30 GPU; Stage~1 uses 3 seeds, Stage~2 screens 1 seed).
+Let $e = \hat{x} - \tilde{x}$ denote the normalized reconstruction residual and
+$\bar{w}_c = w_c / \sum_j w_j$ optional channel weights (uniform by default). Our core training
+objectives are:
+\begin{align}
+  \mathcal{L}_\text{MSE} &= \sum_{c=1}^{C} \bar{w}_c \, \mathbb{E}\!\left[\|e_c\|_2^2 / HW\right],
+  \qquad
+  \mathcal{L}_\text{L1MSE} = \mathcal{L}_\text{MSE} + \lambda_1 \sum_{c=1}^{C} \bar{w}_c \,
+  \mathbb{E}\!\left[\|e_c\|_1 / HW\right], \label{eq:mse} \\
+  \mathcal{L}_\text{GradMSE} &= \mathcal{L}_\text{MSE} + \frac{\lambda_g}{2}
+  \sum_{c=1}^{C} \bar{w}_c \, \mathbb{E}\!\left[\|\Delta_x e_c\|_2^2 + \|\Delta_y e_c\|_2^2\right],
+  \label{eq:gradmse} \\
+  \mathcal{L}_\text{VRMSE} &= \sum_{c=1}^{C} \bar{w}_c \, \mathbb{E}\!\left[
+      \sqrt{\frac{\|e_c\|_2^2 / HW}{\operatorname{Var}(\tilde{x}_c) + \varepsilon}}\right]
+  + \lambda_g \mathcal{L}_\text{Grad} + \lambda_1 \mathcal{L}_\text{L1}, \label{eq:vrmse_loss} \\
+  \mathcal{L}_{\beta\text{-VAE}} &= \mathcal{L}_\text{MSE}
+  + \frac{\beta}{CHW}\, D_\text{KL}\!\big(q(z\mid\tilde{x})\,\|\,\mathcal{N}(0, I)\big),
+  \label{eq:bvae}
+\end{align}
+where $\Delta_x, \Delta_y$ are unit finite differences (discrete $H^1$ Sobolev seminorm) and
+$\mathcal{L}_\text{VRMSE}$ is affine-invariant---matching physical-unit VRMSE equally across all
+five boiling regimes. Additional ablation-only losses and decoder variants are detailed in
+\cref{app:ablations}.
+
+\subsection{Formal Evaluation Protocol}
+Every reconstruction metric is computed after inverting \eqref{eq:norm} back to physical units
+$y, \hat{y} \in \mathbb{R}^{C \times H \times W}$ on all 18 held-out test runs:
+\begin{itemize}
+  \item \textbf{Variance-normalized RMSE (VRMSE) \citep{ohana2024well}:}
+        $\mathrm{VRMSE}_c(\hat{y}, y) = \sqrt{\frac{\|\hat{y}_c - y_c\|_2^2 / HW}{\operatorname{Var}(y_c) + \varepsilon}}$,
+        where $1.0$ corresponds to predicting only the frame mean.
+  \item \textbf{Radial spectral error by wavenumber band:} Let $P_u(k)$ be the azimuthally summed
+        2D Fourier power of field $u$ in shell $k \le |\mathbf{k}| < k+1$ (cycles/domain,
+        $k \in \{1,\dots,64\}$). We report both the per-shell relative error
+        $E_c(k) = \sqrt{P_{\hat{y}_c - y_c}(k) / P_{y_c}(k)}$ and band-integrated errors
+        $E_{c,\mathcal{B}} = \sqrt{\sum_{k\in\mathcal{B}} P_{\hat{y}_c - y_c}(k) / (\sum_{k\in\mathcal{B}} P_{y_c}(k) + \varepsilon)}$
+        across low ($\mathcal{B}_\text{low}=[1,4)$), mid ($\mathcal{B}_\text{mid}=[4,16)$), and
+        high ($\mathcal{B}_\text{high}=[16,64]$) bands.
+  \item \textbf{Phase-interface fidelity and qualitative PSNR:} Vapor-mask IoU
+        $\mathrm{IoU} = |\{\hat{d}>0\}\cap\{d>0\}| / |\{\hat{d}>0\}\cup\{d>0\}|$ and vapor-fraction
+        error $\Delta f_v = |\hat{f}_v - f_v|$ are strictly invariant to any zero-level-preserving
+        \texttt{dfun} transform. For qualitative test frames we also report per-channel
+        $\mathrm{PSNR}_c = 20\log_{10}\!\big((\max y_c - \min y_c)/\mathrm{RMSE}_c\big)$.
+  \item \textbf{Compute cost and preliminary latent check:} We profile parameters, forward
+        GFLOP/frame, peak training memory, and throughput at batch 32 (fp32). In Stage~1, we
+        additionally fit ridge regression $\hat{w} = \arg\min_w \|Zw - t\|_2^2 + \alpha\|w\|_2^2$
+        on flattened frozen latents (every 8th frame; $\alpha = \lambda\sigma_{\max}^2(Z)$ tuned
+        over 25 log-spaced $\lambda$ on validation for scale invariance \citep{alain2016probes})
+        predicting four physical scalars ($R^2$) and a $32\times 32$ vapor map (IoU), benchmarked
+        against untrained encoders \citep{hewitt2019control}; Stage~3 replaces this check with
+        dedicated diffusability evaluations.
+\end{itemize}
+
+\section{Stage 1: Selecting the Most Efficient and Expressive Backbone}
+\label{sec:stage1}
+
+We first filter classical, convolutional, and attention architectures under the standard raw-field
+MSE setup to identify which backbone family best balances physical reconstruction and systems cost
+(\cref{tab:stage1}, \cref{fig:cost}; full $4\times$--$256\times$ tables and multi-ratio spectra in
+\cref{app:recon}).
+
+\paragraph{Attention dominates physical reconstruction.}
+Across all compression ratios ($4\times$--$256\times$), learned autoencoders substantially beat
+Downsample and POD (\cref{fig:spectrum} in \cref{app:recon}). At $64\times$, global visual
+attention (\emph{ViTAE}) beats convolutions (\emph{ConvAE}) on every single metric: lower VRMSE on
+all four fields (mean $0.191$ vs.\ $0.209$), a $+0.085$ jump in vapor-mask IoU ($0.710$ vs.\
+$0.625$), and lower error across every wavenumber band (mid $0.174$ vs.\ $0.208$, high $0.534$ vs.\
+$0.551$). Adding mild KL regularization (\emph{ViTVAE} $\beta=0.01$) matches or slightly improves
+ViTAE ($0.189$ mean VRMSE, $0.714$ vapor IoU).
+
+\paragraph{Equal compute and $36\%$ lower training memory.}
+\Cref{fig:cost} shows that ViTAE's reconstruction advantage requires no extra compute. Despite
+having $8\times$ more parameters than ConvAE ($3.66$\,M vs.\ $0.45$\,M), forward compute is
+essentially identical ($2.27$ vs.\ $2.31$~GFLOP/frame), training throughput is slightly faster, and
+peak training memory drops by $36\%$ ($0.88$ vs.\ $1.38$~GiB) because intermediate activations live
+on 256 tokens rather than full $128\times128$ spatial maps. On both expressivity and efficiency,
+\textbf{attention (\emph{ViTAE}) is the clear backbone to carry forward.}
+
+\begin{table}[t]
+\centering\footnotesize
+\setlength{\tabcolsep}{3.8pt}
+\caption{Stage~1 backbone comparison at $64\times$ compression (raw fields, MSE; test-split 3-seed
+means, VRMSE std $\le 0.004$). Attention (\emph{ViTAE}/\emph{ViTVAE}) wins every reconstruction
+metric at matched FLOPs and lower memory. Full multi-ratio and probe tables are in
+\cref{app:recon,app:probe}.}
+\label{tab:stage1}
+\begin{tabular}{lrrrrrrrrrr}
+\toprule
+& \multicolumn{2}{c}{Cost} & \multicolumn{5}{c}{Physical VRMSE ($\downarrow$)} & \multicolumn{1}{c}{Vapor} & \multicolumn{2}{c}{Spectral ($\downarrow$)} \\
+\cmidrule(lr){2-3}\cmidrule(lr){4-8}\cmidrule(lr){9-9}\cmidrule(lr){10-11}
+Model ($64\times$) & GFLOP & Mem (GiB) & \texttt{dfun} & temp. & $u$ & $v$ & mean & IoU ($\uparrow$) & mid & high \\
+\midrule
+Downsample            & 0.00 & ---  & 0.180 & 0.758 & 0.485 & 0.440 & 0.466 & 0.411 & 0.597 & 1.068 \\
+POD                   & 0.13 & ---  & 0.147 & 0.299 & 0.277 & 0.250 & 0.243 & 0.478 & 0.272 & 0.622 \\
+ConvAE                & 2.31 & 1.38 & 0.109 & 0.276 & 0.238 & 0.212 & 0.209 & 0.625 & 0.208 & 0.551 \\
+ViTAE                 & 2.27 & \textbf{0.88} & \textbf{0.077} & 0.254 & 0.232 & 0.202 & 0.191 & 0.710 & 0.174 & 0.534 \\
+ViTVAE ($\beta=0.01$) & 2.27 & \textbf{0.88} & \textbf{0.077} & \textbf{0.250} & \textbf{0.230} & \textbf{0.200} & \textbf{0.189} & \textbf{0.714} & \textbf{0.171} & \textbf{0.531} \\
+\bottomrule
+\end{tabular}
+\end{table}
 
 \begin{figure}[t]
 \centering
 \includegraphics[width=\linewidth]{cost.png}
-\caption{Compute and memory of the $64\times$ baselines (fp32, batch 32). ViTAE/ViTVAE match
-ConvAE's forward FLOPs ($2.27$ vs.\ $2.31$~GFLOP/frame) at $64\%$ of its peak training memory.}
+\caption{Stage~1 compute and memory at $64\times$ (fp32, batch 32). ViTAE and ViTVAE match ConvAE's
+forward FLOPs while using $64\%$ of its peak training memory.}
 \label{fig:cost}
 \end{figure}
+
+\paragraph{Initial latent check: reconstruction is not the whole story.}
+Before scaling ViTAE, a quick linear-probe check (\cref{fig:scatter}; full scores in
+\cref{app:probe}) reveals an important caveat. Across the six $64\times$ baselines, lower
+reconstruction error actually correlates with \emph{lower} linear readability (Spearman
+$\rho=+0.66$): raw ViTAE trails ConvAE on every scalar probe (e.g., $T_\text{wall}$ $R^2=0.551$
+vs.\ $0.713$, barely moving above an untrained ViTAE at $0.532$). \Cref{fig:scatter}(b) rules out
+information loss: ViTAE's nonlinear decoder recovers the $32\times32$ vapor map much better than
+ConvAE ($0.717$ vs.\ $0.632$), whereas a linear probe trails ($0.319$ vs.\ $0.338$). This shows
+that raw-field MSE training entangles information nonlinearly inside ViTAE's $(4,16,16)$ latent---a
+preliminary signal that motivates both cleaning up the ViTAE reconstruction baseline in Stage~2 and
+adopting richer latent-quality and diffusability metrics in Stage~3.
 
 \begin{figure}[t]
 \centering
 \includegraphics[width=\linewidth]{scatter64.png}
-\caption{Stage~1 baseline comparison at $64\times$ (error bars: seed stds; dashed arrows:
-untrained $\to$ trained). (a)~Reconstruction VRMSE vs.\ mean ridge-probe $R^2$: training lifts
-ConvAE in both axes, whereas raw ViTAE moves horizontally. (b)~$32\times32$ vapor-map IoU (decoder
-vs.\ linear probe): raw ViT latents hold more geometry, less linearly.}
+\caption{Stage~1 preliminary latent check at $64\times$ (dashed arrows: untrained $\to$ trained).
+(a)~Training lifts ConvAE on both reconstruction and linear readout, while raw ViTAE moves almost
+horizontally ($\rho=+0.66$ across baselines). (b)~$32\times32$ vapor-map IoU confirms ViTAE encodes
+more bubble geometry than ConvAE, just less linearly.}
 \label{fig:scatter}
 \end{figure}
 
-\subsection{Stage 2: Building a Sane ViTAE Reconstruction Baseline}
+\section{Stage 2: Settling on a Sane \texorpdfstring{$64\times$}{64x} Reconstruction Baseline}
 \label{sec:stage2}
-Having selected attention in Stage~1, we run three waves of controlled $64\times$ ablations
-(24 A30 runs; key progression in \cref{tab:stage2} and \cref{fig:ablation}, complete raw data in
-\cref{app:ablations}) to fix the naive raw-field baseline and establish a strong, physically
-faithful reconstruction model before moving to diffusability.
 
-\paragraph{Bounded phase-field SDF (Wave 1).}
-Raw \texttt{dfun} spans $[-16.1, +1.44]$ while only $\sim$7\% of pixels are vapor, so MSE spends
-capacity on far-field bulk liquid. Replacing raw \texttt{dfun} with $\tanh(\texttt{dfun}/0.5)$ on
-the unchanged ViT-Tiny $(4,16,16)$ backbone boosts vapor IoU from $0.710$ to $0.886$ ($+0.176$),
-improves all three flow fields ($T/u/v$: $0.254/0.232/0.202 \to 0.242/0.225/0.196$), lifts
-$T_\text{wall}$ readout ($0.551 \to 0.666$), and \emph{more than doubles} linear vapor-map IoU
-($0.319 \to 0.663$, \cref{fig:ablation}b). Tighter $\tanh(\texttt{dfun}/0.25)$ hits $0.901$ vapor
-IoU and $0.729$ linear map IoU with a slight $T/u/v$ tradeoff; hard clamping ($\texttt{clamp:1}$)
-reaches $0.864$ IoU without helping flow fields. Dropping input fields hurts both reconstruction
-(\texttt{dfun}+temp.\ raises temp.\ VRMSE to $0.277$) and readout (\texttt{dfun}-only drops probe
-mean to $0.612$), confirming cross-field synergy. Loss tweaks on raw \texttt{dfun} alone are much
-weaker (pure \texttt{L1} sharpens vapor to $0.821$ but degrades temperature to $0.309$).
+Having selected attention in Stage~1, we run a controlled 28-run ablation screen at fixed $64\times$
+compression (1,024 latent scalars) to establish a clean, well-behaved reconstruction baseline
+before moving to Stage~3. Below we present our settled architecture and the visual evidence behind
+its key design choices; all 28 ablation runs---including negative results on hybrid convolutional
+decoders, spectral/focal losses, temperature transforms, field subsets, and larger backbones---are
+reported in full in \cref{app:ablations,app:setup}.
 
-\paragraph{Latent shape $(C_z, H_z, W_z)$ and backbone scale (Waves 2--3).}
-On $\tanh(\texttt{dfun}/0.5)$ at fixed 1,024 scalars, spatial--channel allocation is the decisive
-architectural lever (\cref{fig:ablation}a). A 1-channel grid ($(1,32,32)$, $p=4$, $13.74$~GFLOP)
-collapses ($T=0.387$, probe $0.488$). Scaling $(4,16,16)$ ($p=8$) from Tiny to ViT-S ($12.18$~GFLOP)
-yields \emph{no} flow-field gain ($0.247/0.226/0.194$) and worsens readout ($0.726$, $T_\text{wall}$
-$0.527$). Reallocating to channel-rich $(16,8,8)$ tokens ($p=16$, 64 tokens) cuts FLOPs $4.3\times$
-at Tiny ($0.53$~GFLOP, lifting probe mean to $0.815$) and unlocks ViT-S ($22.1$\,M, only
-$2.90$~GFLOP/frame): flow-field VRMSE drops sharply to $0.216/0.193/0.176$ (vapor IoU $0.894$).
-Pushing further to $(64,4,4)$ ($p=32$, 16 tokens, $0.79$~GFLOP) degrades reconstruction ($T=0.278$)
-yet drives scalar readout to $0.825$ (matching ConvAE's $0.829$) and linear map IoU to
-$0.733$---reproducing the reconstruction--readout tradeoff within ViT itself. Capacity and training
-saturate at ViT-S / 50 epochs: 100 epochs ($0.219/0.193/0.177$) and ViT-B ($51.5$\,M, $6.71$~GFLOP:
-$0.215/0.191/0.174$) change VRMSE by $\le 0.002$.
+\paragraph{Settled architecture and training recipe.}
+\Cref{fig:arch_settled} summarizes our locked-in Stage~2 baseline: a pure symmetric \textbf{ViT-S}
+autoencoder ($d=384, L=6, h=6$, 22.1\,M parameters, $2.90$~GFLOP/frame in fp32) operating on
+$p=16$ patches (64 tokens with 2D sin-cos position embeddings), a \textbf{$(16, 8, 8)$} latent
+bottleneck (64 tokens $\times$ 16 channels = 1,024 scalars), and a linear unpatchify head. Before
+z-score normalization, \texttt{dfun} is mapped through the zero-level-preserving phase-field
+transform $\tanh(\texttt{dfun}/0.5)$. Models train for 50 epochs (AdamW, cosine decay from
+$\text{lr}=5\times 10^{-4}$, batch size 32) using affine-invariant \texttt{VRMSECombo}
+\eqref{eq:vrmse_loss} with channel weights $w=[1,2,1,1]$ ($\lambda_g=0.25, \lambda_1=0.1$) as our
+primary objective---or \texttt{GradMSE} \eqref{eq:gradmse} ($\lambda_g=1.0$) when prioritizing
+velocity accuracy. Validation curves are flat by epochs 45--50, and hybrid convolutional upsamplers
+(\texttt{refine}, DC-AE \texttt{PixelShuffle}) degrade every field relative to pure linear
+unpatchify (\cref{app:ablations}).
 
-\paragraph{Loss refinements and negative results.}
-Adding spatial gradient MSE (\texttt{GradMSE}, weight $1.0$) to ViT-S $(16,8,8)$ achieves our best
-overall reconstruction ($T/u/v = 0.212/0.189/0.173$, vapor IoU $0.893$, probe $0.797$, $T_\text{wall}$
-$0.659$), while \texttt{L1MSE} ($0.5$) achieves the sharpest interface and vertical velocity (vapor
-IoU $0.905$, $v=0.169$, decoder map $0.914$) at a mild temperature cost ($0.227$). Attaching a
-zero-initialized convolutional pixel-refinement head to smooth patch seams consistently \emph{hurt}
-both Tiny ($T: 0.242 \to 0.261$) and ViT-S ($0.247$), so we omit it. We lock in \textbf{ViT-S
-$(16,8,8)$ + $\tanh(\texttt{dfun}/0.5)$ + \texttt{GradMSE}} as our Stage~2 reconstruction baseline.
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{arch_settled.png}
+\caption{Settled Stage~2 $64\times$ ViT-S $(16,8,8)$ baseline architecture and training recipe
+carried into Stage~3. Pure attention with linear unpatchify matches ConvAE-scale compute
+($2.90$~GFLOP/frame) while shrinking the latent grid to 64 tokens. Complete ablation comparisons
+appear in \cref{app:ablations,app:setup}.}
+\label{fig:arch_settled}
+\end{figure}
 
-\paragraph{Qualitative verification.}
-\Cref{fig:recon} verifies this progression visually across all four channels on a held-out
-saturated FC-72 test frame ($T_\text{wall}=90^\circ$C, $t=1053$; a contrasting subcooled frame with
-rising thermal plumes appears in \cref{app:qualitative}). Stage~1 ConvAE merges adjacent rising
-bubbles and drops small droplets (vapor IoU $0.663$, phase PSNR $21.8$~dB); Stage~1 raw ViT-Tiny
-preserves layout better ($0.678$, $22.8$~dB) but leaves visible $8\times8$ patch seams around
-central bubbles. Our locked-in Stage~2 baseline resolves every individual bubble and wall nucleus
-(vapor IoU $0.923$, phase PSNR $35.3$~dB, $+12.5$~dB over raw ViT-Tiny) while adding $+1.2$--$1.7$~dB
-on temperature ($40.5$~dB) and velocities ($35.1/36.2$~dB). On the subcooled test frame
-(\cref{fig:recon_subcooled}), it likewise lifts vapor IoU from $0.575$/$0.590$ to $0.815$
-($+7.2$~dB phase PSNR) and improves velocity fields by $+2.3$--$2.8$~dB.
+\paragraph{Three decisive design choices.}
+\Cref{fig:ablation} distills the three levers that drove virtually all of our Stage~2 gains on
+transform-invariant physical metrics:
+\begin{enumerate}
+  \item \textbf{Bounding the SDF ($\tanh(\texttt{dfun}/0.5)$):} Raw \texttt{dfun} spans
+        $[-16.1, +1.44]$ while only $\sim$7\% of pixels are vapor, wasting capacity on bulk liquid.
+        Replacing raw \texttt{dfun} with $\tanh(\texttt{dfun}/0.5)$ on the unchanged ViT-Tiny
+        backbone immediately cuts vapor-mask error ($1-\mathrm{IoU}$) by $61\%$ (vapor IoU
+        $0.710 \to 0.886$, \cref{fig:ablation}b) and improves all three flow fields.
+  \item \textbf{Channel-rich $(16,8,8)$ tokens beat raw model scaling:} At fixed 1,024 scalars,
+        latent aspect ratio traces a sharp U-curve (\cref{fig:ablation}a). Squeezing into 1 channel
+        ($(1,32,32)$, $p=4$, $13.7$~GFLOP) collapses, and raw scaling to ViT-S at $(4,16,16)$ ($p=8$,
+        $12.2$~GFLOP) yields zero flow-field gain. Reallocating scalars to 16 channels across 64
+        tokens ($(16,8,8)$, $p=16$) cuts attention FLOPs $4\times$, unlocks ViT-S at
+        $2.90$~GFLOP/frame, and drops $(T, u, v)$ VRMSE to $0.216/0.193/0.176$; pushing further to
+        $(64,4,4)$ ($p=32$) degrades reconstruction, while doubling parameters to 51.5\,M ViT-B or
+        training to 100 epochs saturates ($\Delta \le 0.002$ VRMSE).
+  \item \textbf{Per-frame \texttt{VRMSECombo} fixes temperature imbalance:} Because $74\%$ of
+        pixels sit near $\theta\approx 0$, the 2-pixel heater layer spikes to $+18\sigma$, and
+        temperature spatial variance varies $5.6\times$ across regimes (saturated R515B vs.\
+        subcooled LN$_2$), global MSE underweights saturated temperature. Switching to
+        affine-invariant \texttt{VRMSECombo} ($w=[1,2,1,1]$) cuts temperature VRMSE by $13.2\%$
+        ($0.212 \to 0.184$, $-33\%$ vs.\ ConvAE), achieves our highest vapor IoU ($0.909$) and
+        scalar readout ($0.822$), with a mild tradeoff on velocities ($0.217/0.192$ vs.\
+        \texttt{GradMSE}'s $0.189/0.173$).
+\end{enumerate}
 
 \begin{figure}[t]
 \centering
 \includegraphics[width=\linewidth]{ablation.png}
-\caption{Stage~2 ViTAE design ablations at $64\times$ (1 seed, 1,024 scalars), mirroring
-\cref{fig:scatter}. (a)~Transform-invariant mean $(T,u,v)$ VRMSE vs.\ mean scalar probe $R^2$:
-$(16,8,8)$ unlocks ViT-S and shifts the Pareto frontier well past Stage~1 ConvAE and raw ViTAE,
-while $(64,4,4)$ recovers ConvAE-level readout. (b)~$32\times32$ vapor-map IoU: bounding
-\texttt{dfun} more than doubles linear map IoU.}
+\caption{Stage~2 reconstruction ablations at $64\times$ (1,024 scalars, transform-invariant test
+metrics; full 28-run table in \cref{app:ablations}). (a)~Latent aspect-ratio U-curve annotated with
+forward GFLOPs: $(16,8,8)$ cuts compute $4\times$ and unlocks ViT-S while raw $p=8$ scaling stalls
+and ViT-B saturates. (b)~Cumulative physical error reduction from Stage~1 baselines to our settled
+ViT-S $(16,8,8)$ recipe.}
 \label{fig:ablation}
 \end{figure}
 
-\begin{table}[t]
-\centering\footnotesize
-\setlength{\tabcolsep}{3.6pt}
-\caption{Stage~2 progression from Stage~1 baselines (top two rows, 3-seed means) to our locked-in
-ViTAE $64\times$ reconstruction baseline (all rows below the rule use $\tanh(\texttt{dfun}/0.5)$,
-1 seed). Complete 24-run Wave 1--3 tables appear in \cref{app:ablations}.}
-\label{tab:stage2}
-\begin{tabular}{lcrrrrrrrrr}
+\paragraph{Spectral and qualitative verification.}
+\Cref{fig:spectrum_vits} compares per-field wavenumber error across Stage~1 baselines and our
+settled ViT-S $(16,8,8)$ variants. All $p=16$ curves are smooth across $k=8, 16, 24$ (ruling out
+patch-boundary ringing): \texttt{VRMSECombo} lowers temperature error across \emph{every}
+wavenumber $k\in[2,64]$ (low-band $0.050$, beating POD's $0.060$), while \texttt{GradMSE} and
+\texttt{L1MSE} lead high-$k$ and low/mid-$k$ velocities, respectively.
+
+\Cref{fig:recon} verifies these gains visually on a demanding held-out subcooled LN$_2$ test frame
+($24$ multi-scale bubbles, a full-domain turbulent thermal plume, and multi-vortex wakes; a
+contrasting high-vapor saturated R515B frame with $34$ coalescing bubbles appears in
+\cref{app:qualitative}). Stage~1 ConvAE drops small nucleating bubbles and distorts interfaces (IoU
+$0.582$, $24.6$~dB), and raw ViT-Tiny leaves visible $8\times 8$ patch noise (IoU $0.600$,
+$25.7$~dB). Both settled ViT-S $(16,8,8)$ models recover the bubble topology cleanly:
+\texttt{GradMSE} leads velocities ($30.9/34.1$~dB, VRMSE $0.21/0.17$), whereas \texttt{VRMSECombo}
+lifts vapor IoU to $0.885$ ($35.2$~dB, $+10.6$~dB over ConvAE) and temperature to $35.5$~dB (VRMSE
+$0.24$; and on the low-variance saturated R515B frame in \cref{app:qualitative}, removes
+\texttt{GradMSE}'s background patch noise to jump from $39.2$ to $42.7$~dB, VRMSE $0.30 \to 0.20$,
+with vapor IoU $0.922$).
+
+\paragraph{Deterministic blur limit and handoff to Stage~3.}
+Notably, even our best deterministic $64\times$ model still visibly smooths 1--3 pixel swirling
+filaments inside the LN$_2$ thermal plume (\cref{fig:recon}, row~2). This is a fundamental
+information and estimation floor rather than underfitting: $64\times$ allocates only $\sim$256
+scalars per field, and on this exact frame our ViT-S ($0.245/0.214/0.168$ VRMSE on $T, u, v$)
+already outperforms a per-frame top-256 sparse DCT oracle ($0.391/0.274/0.217$), while scaling to
+ViT-B or 100 epochs saturates ($\Delta \le 0.002$). Because deterministic pointwise losses output
+the conditional expectation $\mathbb{E}[x\mid z]$, eliminating fine-scale blur requires either
+widening the bottleneck or moving to generative/adversarial decoding---questions that directly
+intersect with latent geometry and therefore belong to Stage~3.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{spectrum_vits.png}
+\caption{Per-field wavenumber error at $64\times$ comparing Stage~1 baselines with our settled
+Stage~2 ViT-S $(16,8,8)$ models. Curves remain smooth across the $p=16$ patch fundamental ($k=8$);
+\texttt{VRMSECombo} dominates temperature across all scales $k\in[2,64]$, while \texttt{GradMSE}
+and \texttt{L1MSE} lead high-$k$ and low/mid-$k$ velocities.}
+\label{fig:spectrum_vits}
+\end{figure}
+
+\begin{figure}[t!]
+\centering
+\includegraphics[width=0.96\linewidth]{recon.png}
+\caption{Qualitative comparison of Stage~1 baselines vs.\ our settled Stage~2 ViT-S $(16,8,8)$
+models at $64\times$ on a held-out subcooled LN$_2$ test frame ($T_\text{wall}=-154^\circ$C,
+$t=1536$; 24 bubbles and a full-domain turbulent thermal plume). Row~1 shows
+$\tanh(\texttt{dfun}/0.5)$ with predicted (solid) and ground-truth (dashed) $\texttt{dfun}=0$
+contours; row~2 shows rescaled temperature $\theta$ ($\gamma=0.45$ display scale; metrics in linear
+physical units); rows~3--4 show velocities $(u,v)$. Best PSNR per row in \textbf{bold}.}
+\label{fig:recon}
+\end{figure}
+
+\section{Stage 3: Diffusability vs.\ Reconstruction}
+\label{sec:stage3}
+
+Stage~2 showed that deterministic $64\times$ reconstruction hits an information floor on sub-grid
+plume filaments, motivating wider bottlenecks---yet visual tokenizer studies warn that widening
+latent channels can degrade downstream diffusion \citep{skorokhodov2025diffusability,hansen2025vitok}.
+To resolve this tension on multiphase physics, we sweep compression ratio across two orders of
+magnitude on our locked-in 64-token ViT-S recipe and measure both black-box geometric proxies and
+empirical conditional generation.
+
+\subsection{Compression Sweep, Black-Box Proxies, and Conditional LatentDiT}
+Holding the encoder and decoder backbone ($p=16, d=384, L=6, h=6$; $22.1$\,M parameters,
+$2.90$~GFLOP per frame) and \texttt{VRMSECombo} training recipe fixed at 64 spatial tokens
+$(C_z, 8, 8)$, we vary only the bottleneck channels $C_z \in \{2, 4, 8, 16, 32, 64, 128\}$,
+spanning $512\times$ ($128$ scalars) to $8\times$ ($8,192$ scalars), and compare against four
+$64\times$ ($1,024$-scalar) cross-backbone controls: Downsample, POD, ConvAE, and KL-regularized
+ViTVAE ($\beta=0.1$). All models are evaluated in unified physical coordinates
+$u(x) = [\tanh(\texttt{dfun}/0.5), \theta, u_x, u_y]$ on two complementary axes:
+\begin{itemize}
+  \item \textbf{Scale- and rotation-invariant black-box geometry:} On held-out test latents we
+        estimate intrinsic manifold dimension $\hat{d}_Z$ via TwoNN \citep{facco2017twonn} (excluding
+        same-run neighbors within $|\Delta t|<64$), spectral effective rank $\mathrm{RankMe} =
+        \exp(-\sum_k p_k \log p_k)$ \citep{garrido2023rankme}, and global \emph{folding ratio}
+        $\mathrm{RankMe}/\hat{d}_Z$ (linear span vs.\ local manifold dimension, $=1$ for a flat
+        subspace), alongside sliced-$W_2$ Gaussianity, normalized wavenumber-$k$ encoder sensitivity
+        $\eta(k) = \frac{\|E(x+\varepsilon\delta_k)-E(x)\|_2/\sigma_Z}{\|\varepsilon\delta_k\|_2/\sigma_X}$
+        at $k=16$ \citep{skorokhodov2025diffusability}, off-manifold normal-to-tangent decoder error
+        amplification $\gamma_\perp$, and 1-step temporal turning cosine $\cos\theta_{\Delta t=1}$.
+  \item \textbf{Fixed-budget conditional Latent Flow Matching:} For each frozen autoencoder, we
+        standardize training latents by a single scalar $\sigma_Z$ (preserving inter-channel energy),
+        pack every code into 64 tokens (reshaping $(4,16,16)\to(16,8,8)$ and $(1024,)\to(16,8,8)$ for
+        $64\times$ baselines so self-attention length is identical), and train an identical
+        adaLN-Zero Rectified Flow transformer \citep{lipman2023flowmatching,peebles2023dit}
+        (\emph{LatentDiT}: $d=384, L=6, h=6$, $16.85$--$16.95$\,M parameters) conditioned on
+        boiling regime and $T_\text{wall}$ for 20,000 steps (batch 128, bf16, EMA $0.999$, 56 train
+        runs at stride 2). Generating 64 conditional samples per unseen test run ($1,152$ frames via
+        50-step Heun ODE integration), we evaluate both the \emph{decoder floor} (\texttt{rec},
+        $D(E(x))$) and \emph{generated samples} (\texttt{gen}, $D(\hat{z})$) on four physical
+        distributional metrics: Nyquist-capped equal-octave radial power-spectrum Log-RMSE
+        (\texttt{PSD}), per-run conditional 1D Wasserstein-1 distance across six boiling
+        observables (\texttt{Obs\,$W_1$}: vapor fraction, interface length, bubble count, mean and standard deviation of temperature,
+        kinetic energy), vertical horizontal-mean vapor/thermal profile relative $L_2$
+        (\texttt{Prof\,$L_2$}), and 18-D standardized physical-feature Fr\'echet distance
+        (\texttt{PhysFD}) and unbiased RBF \texttt{MMD}.
+\end{itemize}
+
+\begin{table}[t!]
+\centering\scriptsize
+\setlength{\tabcolsep}{2.4pt}
+\caption{Stage~3 compression-ratio sweep ($512\times$--$8\times$ on 64-token ViT-S) and
+$64\times$ cross-backbone controls on the 18 unseen test runs ($1,152$ frames). Paired VRMSE and
+held-out Flow-Matching MSE improve monotonically to $8\times$, whereas every physical generation
+metric traces a sharp U-curve peaking at $32\times$--$64\times$ ($\star$). Full W\&B
+32,920-frame test/probe scores and correlation matrices appear in \cref{app:stage3}.}
+\label{tab:stage3}
+\begin{tabular}{lrrrrrrrrrrrr}
 \toprule
-& & & \multicolumn{3}{c}{VRMSE ($\downarrow$)} & \multicolumn{1}{c}{Vapor} & \multicolumn{2}{c}{Scalar ($R^2 \uparrow$)} & \multicolumn{2}{c}{Map IoU ($\uparrow$)} \\
-\cmidrule(lr){4-6}\cmidrule(lr){7-7}\cmidrule(lr){8-9}\cmidrule(lr){10-11}
-Model / ViTAE variant ($64\times$) & Latent & GFLOP & temp. & $u$ & $v$ & IoU & mean & $T_\text{wall}$ & lin. & dec. \\
+& & \multicolumn{2}{c}{Paired Recon} & \multicolumn{4}{c}{Latent Geometry} & \multicolumn{1}{c}{DiT} & \multicolumn{4}{c}{Physics Generation: \texttt{gen}/\texttt{rec} ($\downarrow$)} \\
+\cmidrule(lr){3-4}\cmidrule(lr){5-8}\cmidrule(lr){9-9}\cmidrule(lr){10-13}
+Model & Dim & VRMSE & vIoU & $\hat{d}_Z$ & Rank & Fold & $\eta(16)$ & FM & PSD & Obs\,$W_1$ & Prof\,$L_2$ & PhysFD \\
 \midrule
-ConvAE (Stage~1, raw)        & $(4,16,16)$  & 2.31  & 0.276 & 0.238 & 0.212 & 0.625 & \textbf{0.829} & \textbf{0.713} & 0.338 & 0.632 \\
-ViT-Tiny $p=8$ (Stage~1, raw)& $(4,16,16)$  & 2.27  & 0.254 & 0.232 & 0.202 & 0.710 & 0.756 & 0.551 & 0.319 & 0.717 \\
+ViT-S $512\times$ ($C_z{=}2$)       & 128  & 0.555 & 0.567 &  30.7 &  107 &  3.5$\times$ & 0.251 & 1.537 & 0.342/0.264 & 0.605/0.436 & 0.195/0.111 & 24.89/18.52 \\
+ViT-S $256\times$ ($C_z{=}4$)       & 256  & 0.405 & 0.717 &  47.7 &  202 &  4.2$\times$ & 0.164 & 1.666 & 0.316/0.214 & 0.544/0.307 & 0.191/0.060 & 18.30/12.11 \\
+ViT-S $128\times$ ($C_z{=}8$)       & 512  & 0.239 & 0.870 &  69.5 &  391 &  5.6$\times$ & 0.189 & 1.491 & 0.251/0.158 & 0.414/0.172 & 0.170/0.019 &  8.88/5.01 \\
+ViT-S $64\times$ ($C_z{=}16$)       & 1024 & 0.166 & 0.910 &  80.9 &  678 &  8.4$\times$ & \textbf{0.099} & 1.076 & 0.217/0.120 & 0.386/0.126 & \textbf{0.163}/0.013 &  5.75/2.17 \\
+ViT-S $32\times^\star$ ($C_z{=}32$) & 2048 & 0.109 & 0.936 & 100.2 & 1252 & 12.5$\times$ & 0.110 & 0.880 & \textbf{0.190}/0.086 & \textbf{0.382}/0.100 & 0.187/0.011 & \textbf{3.50}/0.62 \\
+ViT-S $16\times$ ($C_z{=}64$)       & 4096 & 0.078 & 0.949 & 129.8 & 2077 & 16.0$\times$ & 0.192 & 0.765 & 0.210/0.063 & 0.590/0.085 & 0.241/0.009 & 15.85/0.30 \\
+ViT-S $8\times$ ($C_z{=}128$)       & 8192 & \textbf{0.059} & \textbf{0.959} & 156.7 & 2438 & 15.6$\times$ & 0.316 & \textbf{0.645} & 0.217/\textbf{0.046} & 0.843/\textbf{0.071} & 0.341/\textbf{0.007} & 46.37/\textbf{0.18} \\
 \midrule
-ViT-Tiny $p=8$ + \texttt{tanh:0.5} & $(4,16,16)$ & 2.27 & 0.242 & 0.225 & 0.196 & 0.886 & 0.771 & 0.666 & 0.663 & 0.897 \\
-ViT-Tiny $p=4$ (1 channel)   & $(1,32,32)$  & 13.74 & 0.387 & 0.307 & 0.295 & 0.789 & 0.488 & 0.447 & 0.558 & 0.803 \\
-ViT-Tiny $p=16$              & $(16,8,8)$   & 0.53  & 0.245 & 0.221 & 0.200 & 0.872 & 0.815 & 0.676 & 0.670 & 0.885 \\
-ViT-S $p=8$ (MSE)            & $(4,16,16)$  & 12.18 & 0.247 & 0.226 & 0.194 & 0.896 & 0.726 & 0.527 & 0.695 & 0.904 \\
-ViT-S $p=32$ (MSE)           & $(64,4,4)$   & 0.79  & 0.278 & 0.244 & 0.223 & 0.848 & 0.825 & 0.678 & \textbf{0.733} & 0.863 \\
-ViT-S $p=16$ + \texttt{GradMSE} & $(16,8,8)$ & 2.90 & \textbf{0.212} & \textbf{0.189} & 0.173 & 0.893 & 0.797 & 0.659 & 0.657 & 0.901 \\
-ViT-S $p=16$ + \texttt{L1MSE}   & $(16,8,8)$ & 2.90 & 0.227 & \textbf{0.189} & \textbf{0.169} & \textbf{0.905} & 0.794 & 0.641 & 0.688 & \textbf{0.914} \\
+ViTVAE $\beta{=}0.1$ ($64\times$)   & 1024 & 0.240 & 0.705 &  72.4 &  634 &  8.8$\times$ & 0.062 & 1.109 & 0.247/0.148 & 0.551/0.295 & 0.200/0.046 &  9.37/5.29 \\
+ConvAE ($64\times$)                 & 1024 & 0.265 & 0.630 &  66.5 &  548 &  8.3$\times$ & 0.048 & 0.953 & 0.268/0.161 & 0.610/0.369 & 0.185/0.078 & 13.54/7.07 \\
+POD ($64\times$)                    & 1024 & 0.344 & 0.457 &  67.5 &  622 &  9.2$\times$ & 0.051 & 1.387 & 0.250/0.136 & 1.075/0.689 & 0.280/0.138 & 24.85/12.73 \\
+Downsample ($64\times$)             & 1024 & 0.540 & 0.414 &  57.4 &  405 &  7.1$\times$ & 0.005 & 0.784 & 0.453/0.373 & 1.217/0.987 & 0.562/0.487 & 77.91/70.47 \\
 \bottomrule
 \end{tabular}
 \end{table}
 
+\subsection{The Reconstruction--Diffusability U-Curve}
+\Cref{tab:stage3} and \cref{fig:ratio_diffusability} reveal a striking divergence between
+reconstruction and generation. As $C_z$ widens from $2$ ($512\times$) to $128$ ($8\times$), the
+decoder floor (\texttt{rec}, dashed curves) improves strictly monotonically on every metric:
+4-field VRMSE drops $9.4\times$ ($0.555 \to 0.059$), vapor IoU reaches $0.959$, and
+$\texttt{PhysFD}_\text{rec}$ vanishes ($18.52 \to 0.18$). Notably, at $128\times$ ($512$ scalars),
+our settled ViT-S recipe already outperforms Stage~1 $64\times$ ConvAE on both reconstruction
+($0.239$ vs.\ $0.265$ unified VRMSE; $0.870$ vs.\ $0.630$ vIoU) and downstream generation
+(\texttt{PhysFD} $8.88$ vs.\ $13.54$) at half the latent budget.
+
+End-to-end conditional DiT generation (\texttt{gen}, solid curves), however, traces a sharp U-curve
+that bottoms out at \textbf{$32\times$--$64\times$} (\texttt{PhysFD} $3.50$ at $32\times$,
+$5.75$ at $64\times$; unbiased \texttt{MMD} $0.052$ and $0.085$; \texttt{Obs\,$W_1$} $0.382$ and
+$0.386$; \texttt{Prof\,$L_2$} $0.163$ at $64\times$) before \textbf{collapsing catastrophically at
+$16\times$ and $8\times$} (\texttt{PhysFD} $15.85$ and $46.37$; \texttt{Obs\,$W_1$} $0.590$ and
+$0.843$---worse than $512\times$!). Decomposing $\texttt{gen} = \texttt{rec} + \texttt{gap}$ pinpoints
+why: from $512\times$ to $64\times$, total error is bottlenecked by the decoder floor
+($\texttt{PhysFD}_\text{rec} = 18.52 \to 2.17$) while the DiT modeling gap remains modest ($6.37 \to
+3.58$); past $32\times$, the decoder floor is already near-zero ($0.62 \to 0.18$), and the DiT
+modeling gap explodes ($\texttt{PhysFD}_\text{gap} = 2.88 \to 15.55 \to 46.19$). At fixed $64\times$,
+unregularized ViT-S (\texttt{PhysFD} $5.75$) also beats every cross-backbone baseline by a wide
+margin, including ViTVAE $\beta=0.1$ ($9.37$), ConvAE ($13.54$), POD ($24.85$), and Downsample
+($77.91$): heavy KL regularization hurts the decoder floor ($5.29$ vs.\ $2.17$) more than it helps
+DiT fitting.
+
 \begin{figure}[t!]
 \centering
-\includegraphics[width=0.80\linewidth]{recon.png}
-\caption{Qualitative verification of Stage~1 vs.\ Stage~2 at $64\times$ on a held-out saturated
-FC-72 test frame ($T_\text{wall}=90^\circ$C, $t=1053$). Row~1 shows the unified phase field
-$\tanh(\texttt{dfun}/0.5)$ with predicted (solid) and ground-truth (dashed) $\texttt{dfun}=0$
-contours; row~2 shows rescaled temperature $\theta$ (power-scaled $\gamma=0.45$ for plume
-visibility; metrics computed in linear physical units); rows~3--4 show velocities $(u,v)$.
-Subtitles report per-channel PSNR (dB), VRMSE, and vapor-mask IoU.}
-\label{fig:recon}
+\includegraphics[width=\linewidth]{ratio_diffusability.png}
+\caption{Stage~3 compression-ratio sweep ($512\times$--$8\times$) and $64\times$ baselines.
+(a,b)~Decoder floor $D(E(x))$ improves monotonically to $8\times$, whereas conditional DiT samples
+$D(\hat{z})$ peak at $32\times$--$64\times$ and degrade sharply at $16\times$--$8\times$---even
+as held-out Flow-Matching MSE (red dotted) continues to fall. (c)~Intrinsic dimension $\hat{d}_Z$
+and RankMe grow monotonically while high-wavenumber sensitivity $\eta(16)$ mirrors the generative
+U-curve. (d)~Resulting Pareto frontier of paired VRMSE vs.\ generated \texttt{PhysFD}.}
+\label{fig:ratio_diffusability}
 \end{figure}
 
-\subsection{Stage 3: Latent Diffusability}
-\label{sec:stage3}
-\todo{Evaluate zero-training diagnostics (TwoNN, RankMe, latent spectral roughness, decoder noise
-robustness) across Stage~1 and Stage~2 $64\times$ latents, train a fixed-budget latent diffusion
-model on the 64-token $(16,8,8)$ latent, and test diffusability regularizers (Rozet saturation,
-mild KL, asymmetric setups) on top of the locked-in Stage~2 baseline.}
+\begin{figure}[t!]
+\centering
+\includegraphics[width=\linewidth]{diffusability_samples.png}
+\caption{Decoder floor $D(E(x))$ (rows 1, 3) vs.\ conditional LatentDiT samples $D(\hat{z})$ (rows
+2, 4) on held-out subcooled LN$_2$ ($T_\text{wall}=-164^\circ$C). At $8\times$, reconstructions are
+near-DNS, yet DiT samples fracture into high-frequency thermal speckle; $32\times$ and $64\times$
+jointly preserve sharp vapor interfaces and coherent buoyant plumes.}
+\label{fig:diffusability_samples}
+\end{figure}
+
+\subsection{Diagnostic Proxies vs.\ Three Deceptive Mirages}
+Comparing black-box metrics against empirical generation (\cref{tab:stage3_corr} in
+\cref{app:stage3}) exposes three common evaluation traps when sizing a scientific latent space:
+\begin{enumerate}
+  \item \textbf{Three monotonic mirages (VRMSE, linear probes, and Flow-Matching MSE):} Paired
+        reconstruction VRMSE ($0.555 \to 0.059$), ridge linear probes (mean 4-scalar $R^2$ climbing
+        monotonically from $0.641$ at $512\times$ to $0.876$ at $8\times$, \cref{tab:stage3_probes}),
+        and held-out Flow-Matching validation MSE ($1.537 \to 0.645$, \cref{fig:ratio_diffusability}b)
+        \emph{all} rank $8\times$ best. Linear probes benefit from $8\times$ more regression
+        coordinates, while global-variance Flow-Matching MSE in $8,192$ dimensions is diluted by
+        thousands of low-energy high-$k$ modes where predicting near-zero velocity yields small
+        per-coordinate loss despite failing to synthesize coherent structures.
+  \item \textbf{Manifold dimension and folding govern the DiT modeling gap:} Intrinsic dimension
+        $\hat{d}_Z$ ($30.7 \to 156.7$), RankMe ($107 \to 2438$), and manifold folding
+        ($3.5\times \to 16.0\times$) correlate near-monotonically with the latent-modeling gap
+        $\texttt{gen} - \texttt{rec}$ (Spearman $\rho = +0.964$ to $+1.000$ with
+        $\texttt{Obs\,}W_{1,\text{gap}}$ across ratios, and $\rho = +0.900$ to $+0.927$ across the sweep and its
+        four controls).
+  \item \textbf{High-wavenumber encoder sensitivity $\eta(16)$ predicts the U-curve:} Within the
+        ViT-S sweep, $\eta(16)$ drops from $0.251$ ($512\times$) to a minimum of $0.099$--$0.110$
+        at $64\times$--$32\times$ before spiking $3.2\times$ to $0.316$ at $8\times$ (accompanied
+        by a drop in 1-step temporal cosine from $0.338$ to $0.178$), correlating directly with
+        end-to-end $\texttt{Obs\,}W_{1,\text{gen}}$ ($\rho = +0.929$) and $\texttt{PhysFD}_\text{gen}$
+        ($\rho = +0.857$). \Cref{fig:diffusability_samples} makes this failure visible: while the
+        $8\times$ decoder reproduces DNS plumes almost exactly from true latents, wide-bottleneck
+        high-$k$ leakage causes DiT samples to shatter into grainy thermal speckle.
+\end{enumerate}
+
+\paragraph{Adding run physics to the autoencoder.}
+Every flow model receives the fluid regime and wall temperature. In this comparison we
+also give the symmetric encoder and decoder ten run-level physics parameters, including
+Reynolds number and nucleation-site density. Generated PhysFD falls at all three compression
+ratios (\cref{fig:physics_hints}). At $16\times$, reconstruction error rises while generated
+PhysFD falls from $15.85$ to $3.55$. At $64\times$, both errors fall.
+\Cref{app:asym_phys} gives the parameter definitions and asymmetric-backbone comparisons.
+
+\begin{figure}[ht!]
+\centering
+\includegraphics[width=\linewidth]{physics_hints.png}
+\caption{Effect of physics hints on the symmetric ViT-S at matched compression.
+Both panels use the same 18 held-out runs and 64 frames per run.
+Reconstruction compares paired frames. Generated PhysFD compares physical feature
+distributions after 20,000 flow-model training steps. Each configuration uses one seed.}
+\label{fig:physics_hints}
+\end{figure}
 
 \section{Discussion and Limitations}
-
-\paragraph{Two mechanisms behind the reconstruction--readout gap.}
-Our baselines and ablations separate two causes of poor linear readability in physics autoencoders.
-First, \emph{spatial--channel allocation}: a three-stage CNN builds localized $(4,16,16)$ features,
-whereas raw ViTAE mixes globally before squeezing four coupled fields into 4 channels per token
-(and 1 channel at $p=4$ collapses readout to $0.488$). Reallocating the same 1,024 scalars to
-channel-rich tokens lifts ViT-Tiny readout to $0.815$ ($p=16$) and ViT-S readout to $0.825$
-($p=32$), matching ConvAE. Second, \emph{physical field representation}: raw unbounded \texttt{dfun}
-devotes dynamic range to far-field bulk liquid, hiding bubble interfaces nonlinearly; bounding it
-with $\tanh(\texttt{dfun}/0.5)$ aligns the loss with the phase boundary and doubles linear
-vapor-map IoU ($0.319 \to 0.663$--$0.733$).
-
-\paragraph{Implications for downstream latent diffusion.}
-Selecting a physics autoencoder by raw-field VRMSE alone misses both the phase-field representation
-and the optimal latent grid. Moving from $(4,16,16)$ to $(16,8,8)$ with $\tanh(\texttt{dfun}/0.5)$
-and \texttt{GradMSE} cuts flow-field VRMSE by $\sim$20\% and raises vapor IoU to $0.893$ at
-ConvAE-like forward compute ($2.90$~GFLOP/frame), while shrinking the token sequence from 256 to
-\textbf{64 tokens}---a $16\times$ reduction in downstream transformer self-attention cost.
-\todo{Synthesize with diffusability results.}
+\paragraph{Design lessons across all three stages.}
+Three practical principles emerge for multiphase PDE tokenizers. First, \emph{physical field
+representation and token aspect ratio beat raw parameter scaling}: $\tanh(\texttt{dfun}/0.5)$,
+64-token $(C_z,8,8)$ patchification, and affine-invariant \texttt{VRMSECombo} cut attention compute
+$4\times$ while outperforming 51.5\,M ViT-B and hybrid convolutional decoders. Second, \emph{latent
+compression affects the symmetric ViT-S generator}: the $32\times$--$64\times$ codes give the
+lowest physical generation errors in its ratio sweep. Third, autoencoder design changes the
+cost of widening the bottleneck (\cref{fig:physics_hints}). The conditioned $32\times$
+model achieves the lowest generated PhysFD in the follow-up ($2.60$). The conditioned
+$64\times$ model uses half as many latent scalars and has the lowest error on the six
+boiling observables ($W_1=0.364$).
+These comparisons use the same flow-model training budget and the same held-out runs.
 
 \paragraph{Limitations.}
-Main baselines use 3 seeds whereas our 24-run ablation screen uses 1 seed per variant (multi-seed
-confirmation of final diffusability models is planned); linear probes measure linear accessibility
-rather than total mutual information; and our split evaluates wall-temperature interpolation within
-each fluid rather than cross-fluid extrapolation.
+Stage~1 baselines use 3 seeds whereas our Stage~2 and Stage~3 experiments use 1 seed per
+configuration under a fixed 20k-step, 16.9\,M-parameter DiT budget (larger DiTs may shift the
+U-curve minimum modestly rightward toward $16\times$); our run-level split evaluates interpolation
+across wall superheats within each fluid rather than zero-shot extrapolation to unseen fluids; and
+our generative evaluation models conditional single frames rather than autoregressive temporal
+rollouts.
 
 \FloatBarrier
 \bibliographystyle{plainnat}
@@ -408,12 +629,21 @@ each fluid rather than cross-fluid extrapolation.
 
 \clearpage
 \appendix
+\crefalias{section}{appendix}
 
 \section{Complete Multi-Ratio Reconstruction and Spectral Results}
 \label{app:recon}
-\Cref{tab:recon_full} reports test-split physical-unit reconstruction across all evaluated
-compression ratios ($4\times$--$256\times$), including all four fields, mean VRMSE, vapor-mask
-IoU, vapor-fraction absolute error, and spectral error in low, mid, and high wavenumber bands.
+\Cref{tab:recon_full} and \cref{fig:spectrum} report test-split physical-unit reconstruction and
+mean wavenumber error across all evaluated compression ratios ($4\times$--$256\times$).
+
+\begin{figure}[ht!]
+\centering
+\includegraphics[width=\linewidth]{spectrum.png}
+\caption{Multi-ratio reconstruction error by wavenumber shell (mean over all 4 fields; $1.0$ =
+scale lost). POD best preserves $k\le 3$; at $64\times$, ViTAE beats ConvAE across all scales,
+most visibly in the mid-wavenumber bubble range ($k\in[4,16]$).}
+\label{fig:spectrum}
+\end{figure}
 
 \begin{table}[ht!]
 \centering\footnotesize
@@ -452,8 +682,8 @@ $256\times$ & Downsample & 1 & 0.331 & 0.865 & 0.648 & 0.602 & 0.612 & 0.108 & 0
 \section{Complete Linear Readout Results at \texorpdfstring{$64\times$}{64x}}
 \label{app:probe}
 \Cref{tab:probe_full} reports all per-target ridge-probe scores, fluid classification accuracy,
-and $32\times32$ vapor-map IoU (linear probe vs.\ model decoder) for every $64\times$ baseline
-and untrained control.
+and $32\times32$ vapor-map IoU (linear probe vs.\ model decoder) for every $64\times$ Stage~1
+baseline and untrained control.
 
 \begin{table}[ht!]
 \centering\footnotesize
@@ -480,20 +710,35 @@ ViTVAE $\beta=0.1$         & 1 & 0.855 & 0.899 & 0.696 & 0.548 & 0.750 & 0.687 &
 \end{tabular}
 \end{table}
 
-\section{Complete Wave 1--3 ViTAE Ablation Tables}
+\section{Complete Wave 1--4 ViTAE Ablation Experiments}
 \label{app:ablations}
-\Cref{tab:waves_full} lists all 24 single-seed ViTAE $64\times$ ablation runs across Wave~1
+\Cref{tab:waves_full} lists all 28 single-seed ViTAE $64\times$ ablation runs across Wave~1
 (\texttt{vit\_ablation}: SDF transforms, symmetric field subsets, and losses on raw \texttt{dfun}),
-Wave~2 (\texttt{vit\_recon}: losses, pixel-refinement head, 100-epoch schedule, and initial shape/scale
-probes on $\tanh(\texttt{dfun}/0.5)$), and Wave~3 (\texttt{vit\_p16}: controlled shape and scale
-isolation on $\tanh(\texttt{dfun}/0.5)$). Note that \texttt{dfun} VRMSE is computed in the model's
-input \texttt{dfun} space (raw vs.\ transformed) and is marked with $\ast$ for transformed models;
-$(T, u, v)$ VRMSE, vapor-mask IoU, and all probes are transform-invariant.
+Wave~2 (\texttt{vit\_recon}: losses, pixel-refinement head, 100-epoch schedule, and initial
+shape/scale probes on $\tanh(\texttt{dfun}/0.5)$), Wave~3 (\texttt{vit\_p16}: controlled shape and
+scale isolation on $\tanh(\texttt{dfun}/0.5)$), and Wave~4 (\texttt{vit\_highfreq}: high-frequency
+and temperature refinements on ViT-S $(16,8,8)$). Entries marked $\ast$ measure \texttt{dfun} VRMSE
+in transformed space; $(T, u, v)$ VRMSE, vapor-mask IoU, and all probes are transform-invariant.
+
+\paragraph{Ablation-only variants and negative results.}
+Hard clamping ($\mathrm{clip}(d, -1, 1)$) underperformed smooth $\tanh(d/0.5)$, tighter
+$\tanh(d/0.25)$ traded flow-field accuracy for a slight IoU bump ($0.901$), and dropping input
+fields (\texttt{dfun}-only or \texttt{dfun}+temp.) hurt both reconstruction and probes, confirming
+strong cross-field coupling. Both hybrid convolutional decoders---a 2-layer pixel-space
+\texttt{refine} head ($T=0.261$) and a 4-stage DC-AE style feature-space \texttt{PixelShuffle}
+residual decoder \citep{chen2025dcae} ($T=0.245, u/v=0.233/0.205$, vIoU $0.876$, $4.91$~GFLOP)---
+hurt every field compared to pure linear unpatchify. Focal Frequency Loss
+\citep{jiang2021ffl} ($\mathcal{L}_\text{MSE} + \lambda_f \sum_c \bar{w}_c \,
+\mathbb{E}[\operatorname{sg}(|\mathcal{F}(e_c)| / \max|\mathcal{F}(e_c)|)\,|\mathcal{F}(e_c)|^2]
++ \lambda_g \mathcal{L}_\text{Grad}$, $T=0.233$) trailed spatial gradient and VRMSE losses, and the
+invertible temperature transform $\phi_\theta(\theta) = \operatorname{asinh}(\theta/0.05)$
+(inverted via $0.05\sinh(\hat{y})$ during denormalization) degraded linear temperature VRMSE
+($0.276$) because $\sinh$ inversion magnifies hot-wall residuals ($\cosh(3.5)\approx 16.5\times$).
 
 \begin{table}[ht!]
 \centering\footnotesize
 \setlength{\tabcolsep}{3.4pt}
-\caption{All 24 ViTAE $64\times$ ablation runs across Waves 1--3 (test split, seed 0), alongside
+\caption{All 28 ViTAE $64\times$ ablation runs across Waves 1--4 (test split, seed 0), alongside
 the 3-seed raw ViT-Tiny baseline. Entries marked ``---'' indicate excluded input fields.}
 \label{tab:waves_full}
 \begin{tabular}{llrrrrrrrrr}
@@ -525,18 +770,23 @@ W3 & ViT-Tiny $p=16$ $(16,8,8)$ (MSE)     & 0.102$^\ast$ & 0.245 & 0.221 & 0.200
 W3 & ViT-S $p=8$ $(4,16,16)$ (MSE)        & 0.082$^\ast$ & 0.247 & 0.226 & 0.194 & 0.896 & 0.726 & 0.527 & 0.695 & 0.904 \\
 W3 & ViT-S $p=32$ $(64,4,4)$ (MSE)        & 0.123$^\ast$ & 0.278 & 0.244 & 0.223 & 0.848 & 0.825 & 0.678 & 0.733 & 0.863 \\
 W3 & ViT-S $p=16$, 100 ep (MSE)           & 0.085$^\ast$ & 0.219 & 0.193 & 0.177 & 0.894 & 0.786 & 0.634 & 0.693 & 0.903 \\
-W3 & ViT-S $p=16$ + \texttt{GradMSE(1.0)} & 0.087$^\ast$ & \textbf{0.212} & \textbf{0.189} & 0.173 & 0.893 & 0.797 & 0.659 & 0.657 & 0.901 \\
-W3 & ViT-S $p=16$ + \texttt{L1MSE(0.5)}   & 0.073$^\ast$ & 0.227 & \textbf{0.189} & \textbf{0.169} & \textbf{0.905} & 0.794 & 0.641 & 0.688 & \textbf{0.914} \\
+W3 & ViT-S $p=16$ + \texttt{GradMSE(1.0)} & 0.087$^\ast$ & 0.212 & \textbf{0.189} & 0.173 & 0.893 & 0.797 & 0.659 & 0.657 & 0.901 \\
+W3 & ViT-S $p=16$ + \texttt{L1MSE(0.5)}   & 0.073$^\ast$ & 0.227 & \textbf{0.189} & \textbf{0.169} & 0.905 & 0.794 & 0.641 & 0.688 & 0.914 \\
 W3 & ViT-B $p=16$ (51.5\,M, MSE)          & 0.084$^\ast$ & 0.215 & 0.191 & 0.174 & 0.896 & 0.796 & 0.649 & 0.704 & 0.905 \\
+\midrule
+W4 & ViT-S $p=16$ + \texttt{PixelShuffle} & 0.100$^\ast$ & 0.245 & 0.233 & 0.205 & 0.876 & 0.785 & 0.649 & 0.722 & 0.885 \\
+W4 & ViT-S $p=16$ + \texttt{FocalFreq}    & 0.090$^\ast$ & 0.233 & 0.204 & 0.187 & 0.888 & 0.801 & 0.643 & 0.688 & 0.899 \\
+W4 & ViT-S $p=16$ + \texttt{VRMSECombo}   & \textbf{0.072}$^\ast$ & \textbf{0.184} & 0.217 & 0.192 & \textbf{0.909} & 0.822 & \textbf{0.686} & 0.715 & \textbf{0.917} \\
+W4 & ViT-S $p=16$ + \texttt{asinh:0.05}   & 0.093$^\ast$ & 0.276 & 0.192 & 0.178 & 0.885 & 0.801 & 0.671 & 0.675 & 0.897 \\
 \bottomrule
 \end{tabular}
 \end{table}
 
 \section{Dataset Breakdown and Model Specifications}
 \label{app:setup}
-\Cref{tab:specs} summarizes the exact parameter counts, token counts, and forward FLOPs of all
+\Cref{tab:specs} summarizes exact parameter counts, token counts, and forward FLOPs of all
 $64\times$ architectures evaluated in this study (measured at $4\times128\times128$, fp32). The
-94-run BubbleML 2.0 cache comprises 20 saturated FC-72, 20 subcooled FC-72, 17 saturated LN2,
+94-run BubbleML~2.0 cache comprises 20 saturated FC-72, 20 subcooled FC-72, 17 saturated LN2,
 17 subcooled LN2, and 20 saturated R515B runs (train: 56 runs / 105,504 frames; val: 20 / 37,680;
 test: 18 / 32,920 after dropping the first 100 transient frames per run).
 
@@ -550,15 +800,16 @@ latent scalars, $4\times128\times128$ fp32 input).}
 \toprule
 Model & Backbone & Latent $(C_z,H_z,W_z)$ & Tokens & Params (M) & GFLOP/frame & Peak lr \\
 \midrule
-POD       & Rank-1024 SVD       & $(1024,)$    & ---   & 67.17$^\dagger$ & 0.13  & --- \\
-ConvAE    & 3-stage CNN (32/64/128) & $(4,16,16)$ & --- & 0.45  & 2.31  & $10^{-3}$ \\
-ViT-Tiny $p=4$  & $d=192, L=4, h=3$ & $(1,32,32)$  & 1,024 & 3.59  & 13.74 & $10^{-3}$ \\
-ViT-Tiny $p=8$  & $d=192, L=4, h=3$ & $(4,16,16)$  & 256   & 3.66  & 2.27  & $10^{-3}$ \\
-ViT-Tiny $p=16$ & $d=192, L=4, h=3$ & $(16,8,8)$   & 64    & 3.96  & 0.53  & $10^{-3}$ \\
-ViT-S $p=8$     & $d=384, L=6, h=6$ & $(4,16,16)$  & 256   & 21.50 & 12.18 & $5\times10^{-4}$ \\
-ViT-S $p=16$    & $d=384, L=6, h=6$ & $(16,8,8)$   & 64    & 22.10 & 2.90  & $5\times10^{-4}$ \\
-ViT-S $p=32$    & $d=384, L=6, h=6$ & $(64,4,4)$   & 16    & 24.49 & 0.79  & $5\times10^{-4}$ \\
-ViT-B $p=16$    & $d=512, L=8, h=8$ & $(16,8,8)$   & 64    & 51.51 & 6.71  & $3\times10^{-4}$ \\
+POD             & Rank-1024 SVD            & $(1024,)$    & ---   & 67.17$^\dagger$ & 0.13  & --- \\
+ConvAE          & 3-stage CNN (32/64/128)  & $(4,16,16)$  & ---   & 0.45  & 2.31  & $10^{-3}$ \\
+ViT-Tiny $p=4$  & $d=192, L=4, h=3$        & $(1,32,32)$  & 1,024 & 3.59  & 13.74 & $10^{-3}$ \\
+ViT-Tiny $p=8$  & $d=192, L=4, h=3$        & $(4,16,16)$  & 256   & 3.66  & 2.27  & $10^{-3}$ \\
+ViT-Tiny $p=16$ & $d=192, L=4, h=3$        & $(16,8,8)$   & 64    & 3.96  & 0.53  & $10^{-3}$ \\
+ViT-S $p=8$     & $d=384, L=6, h=6$        & $(4,16,16)$  & 256   & 21.50 & 12.18 & $5\times10^{-4}$ \\
+ViT-S $p=16$    & $d=384, L=6, h=6$        & $(16,8,8)$   & 64    & 22.10 & 2.90  & $5\times10^{-4}$ \\
+ViT-S $p=16$ PS & + DC-AE PixelShuffle dec.& $(16,8,8)$   & 64    & 25.67 & 4.91  & $5\times10^{-4}$ \\
+ViT-S $p=32$    & $d=384, L=6, h=6$        & $(64,4,4)$   & 16    & 24.49 & 0.79  & $5\times10^{-4}$ \\
+ViT-B $p=16$    & $d=512, L=8, h=8$        & $(16,8,8)$   & 64    & 51.51 & 6.71  & $3\times10^{-4}$ \\
 \bottomrule
 \multicolumn{7}{l}{\scriptsize $^\dagger$Fixed SVD mode entries fitted in closed form (not trained by gradient descent).}
 \end{tabular}
@@ -566,16 +817,136 @@ ViT-B $p=16$    & $d=512, L=8, h=8$ & $(16,8,8)$   & 64    & 51.51 & 6.71  & $3\
 
 \section{Additional Qualitative Reconstructions}
 \label{app:qualitative}
-\Cref{fig:recon_subcooled} repeats the qualitative $64\times$ comparison on a contrasting held-out
-\emph{subcooled} FC-72 test frame ($T_\text{wall}=98^\circ$C, $t=1330$), where smaller condensing
-bubbles hug the heated bottom wall and strong thermal plumes rise into cooler bulk liquid.
+\Cref{fig:recon_saturated} repeats the qualitative $64\times$ comparison on a contrasting held-out
+\emph{saturated} R515B test frame ($T_\text{wall}=35^\circ$C, $t=644$; 34 bubbles, vapor fraction
+$0.161$), featuring large deformed coalescing vapor interfaces and low-variance saturated
+temperature plumes. Stage~1 ConvAE ($0.606$ IoU, $19.4$~dB) and raw ViT-Tiny ($0.650$ IoU,
+$20.9$~dB) severely fracture the upper crescent bubble and drop satellite bubbles, while Stage~2
+ViT-S + \texttt{VRMSECombo} recovers all interfaces at $0.922$ IoU ($34.0$~dB, $+14.6$~dB over
+ConvAE) and cuts temperature VRMSE by $33\%$ relative to \texttt{GradMSE} ($0.30 \to 0.20$,
+$+3.5$~dB) by removing background patch noise.
 
 \begin{figure}[ht!]
 \centering
-\includegraphics[width=0.84\linewidth]{recon_subcooled.png}
-\caption{Qualitative $64\times$ reconstruction on a held-out subcooled FC-72 test frame
-($T_\text{wall}=98^\circ$C, $t=1330$). Same layout, colormaps, and metrics as \cref{fig:recon}.}
-\label{fig:recon_subcooled}
+\includegraphics[width=0.96\linewidth]{recon_saturated.png}
+\caption{Qualitative $64\times$ reconstruction on a held-out saturated R515B test frame
+($T_\text{wall}=35^\circ$C, $t=644$; 34 bubbles, vapor fraction $0.161$). Same layout, colormaps,
+and metrics as \cref{fig:recon}.}
+\label{fig:recon_saturated}
 \end{figure}
+
+\section{Complete Stage-3 Ratio-Sweep Probing and Proxy Correlations}
+\label{app:stage3}
+\Cref{tab:stage3_probes} reports full 32,920-frame test-split physical reconstruction and linear
+readout scores across all seven 64-token ViT-S compression ratios ($512\times$--$8\times$),
+confirming that ridge probe accuracy increases monotonically with latent dimension even as
+downstream DiT generation collapses at $16\times$--$8\times$. \Cref{tab:stage3_corr} reports
+the complete Spearman rank correlation matrices linking black-box complexity proxies to empirical
+LatentDiT metrics across both the 7-ratio ViT-S sweep and the sweep pooled with its four controls.
+
+\begin{table}[ht!]
+\centering\footnotesize
+\setlength{\tabcolsep}{3.8pt}
+\caption{Full test-split (18 runs, 32,920 frames) reconstruction and ridge linear-probe readout
+across the Stage~3 64-token ViT-S compression sweep (\texttt{tanh:0.5} + \texttt{VRMSECombo};
+\texttt{dfun}$^\ast$ VRMSE in transformed phase-field space).}
+\label{tab:stage3_probes}
+\begin{tabular}{lrrrrrrrrrrr}
+\toprule
+& & \multicolumn{4}{c}{Physical VRMSE ($\downarrow$)} & \multicolumn{2}{c}{Vapor} & \multicolumn{4}{c}{Linear / Decoder Readout ($\uparrow$)} \\
+\cmidrule(lr){3-6}\cmidrule(lr){7-8}\cmidrule(lr){9-12}
+Ratio & Latent & \texttt{dfun}$^\ast$ & temp. & $u$ & $v$ & IoU & $\Delta f_v$ & probe4 & $T_\text{wall}$ & mapLin & mapDec \\
+\midrule
+$512\times$ & $(2,8,8)$   & 0.419 & 0.627 & 0.627 & 0.545 & 0.564 & 0.0070 & 0.641 & 0.378 & 0.263 & 0.566 \\
+$256\times$ & $(4,8,8)$   & 0.262 & 0.457 & 0.486 & 0.414 & 0.715 & 0.0034 & 0.740 & 0.450 & 0.464 & 0.728 \\
+$128\times$ & $(8,8,8)$   & 0.107 & 0.248 & 0.321 & 0.281 & 0.870 & 0.0011 & 0.813 & 0.674 & 0.602 & 0.878 \\
+$64\times$  & $(16,8,8)$  & 0.072 & 0.184 & 0.217 & 0.192 & 0.909 & 0.0007 & 0.822 & 0.686 & 0.715 & 0.917 \\
+$32\times$  & $(32,8,8)$  & 0.050 & 0.127 & 0.137 & 0.124 & 0.935 & 0.0005 & 0.849 & 0.732 & 0.765 & 0.941 \\
+$16\times$  & $(64,8,8)$  & 0.038 & 0.090 & 0.096 & 0.088 & 0.949 & 0.0004 & 0.865 & 0.771 & 0.797 & 0.954 \\
+$8\times$   & $(128,8,8)$ & \textbf{0.030} & \textbf{0.066} & \textbf{0.073} & \textbf{0.068} & \textbf{0.959} & \textbf{0.0004} & \textbf{0.876} & \textbf{0.817} & \textbf{0.811} & \textbf{0.964} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[ht!]
+\centering\footnotesize
+\setlength{\tabcolsep}{4.0pt}
+\caption{Spearman rank correlations ($\rho$) between black-box latent complexity proxies and
+empirical LatentDiT metrics across the 7-ratio ViT-S sweep (left) and the same sweep with its four controls
+(right). Manifold dimension and folding predict the DiT modeling gap ($\texttt{gen}-\texttt{rec}$),
+whereas $\eta(16)$ tracks the end-to-end U-curve within the ViT-S family.}
+\label{tab:stage3_corr}
+\begin{tabular}{lrrrrr@{\hspace{12pt}}rrrrr}
+\toprule
+& \multicolumn{5}{c}{ViT-S Ratio Sweep ($n=7$)} & \multicolumn{5}{c}{Ratio Sweep and Controls ($n=11$)} \\
+\cmidrule(lr){2-6}\cmidrule(lr){7-11}
+Proxy & FM MSE & $\text{PSD}_\text{gap}$ & $\text{Obs}_\text{gap}$ & $\text{FD}_\text{gen}$ & $\text{Obs}_\text{gen}$ & FM MSE & $\text{PSD}_\text{gap}$ & $\text{Obs}_\text{gap}$ & $\text{FD}_\text{gen}$ & $\text{Obs}_\text{gen}$ \\
+\midrule
+TwoNN $\hat{d}_Z$         & $-0.96$ & $+0.89$ & $\mathbf{+1.00}$ & $-0.04$ & $+0.11$ & $-0.70$ & $+0.63$ & $\mathbf{+0.90}$ & $-0.36$ & $-0.26$ \\
+RankMe                    & $-0.96$ & $+0.89$ & $\mathbf{+1.00}$ & $-0.04$ & $+0.11$ & $-0.80$ & $+0.72$ & $\mathbf{+0.90}$ & $-0.22$ & $-0.08$ \\
+Folding ($\text{Rank}/\hat{d}_Z$) & $-0.93$ & $+0.86$ & $\mathbf{+0.96}$ & $-0.14$ & $+0.04$ & $-0.76$ & $\mathbf{+0.80}$ & $\mathbf{+0.93}$ & $-0.15$ & $+0.04$ \\
+Sliced-$W_2$              & $-0.25$ & $+0.14$ & $+0.32$ & $-0.89$ & $-0.82$ & $-0.26$ & $+0.00$ & $-0.06$ & $-0.08$ & $+0.31$ \\
+High-$k$ $\eta(16)$       & $-0.29$ & $+0.21$ & $+0.18$ & $\mathbf{+0.86}$ & $\mathbf{+0.93}$ & $+0.01$ & $+0.16$ & $+0.27$ & $+0.07$ & $-0.26$ \\
+Normal amp.\ $\gamma_\perp$ & $+0.93$ & $-0.86$ & $-0.96$ & $+0.00$ & $-0.14$ & $+0.62$ & $-0.66$ & $-0.84$ & $+0.39$ & $+0.31$ \\
+Temporal $\cos\theta_{\Delta t=1}$ & $+0.82$ & $-0.54$ & $-0.71$ & $-0.32$ & $-0.50$ & $+0.36$ & $-0.37$ & $-0.66$ & $+0.10$ & $+0.23$ \\
+Recon VRMSE               & $+0.96$ & $-0.89$ & $-1.00$ & $+0.04$ & $-0.11$ & $+0.64$ & $-0.64$ & $-0.86$ & $+0.43$ & $+0.36$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\FloatBarrier
+\section{Autoencoder Design at Fixed Compression}
+\label{app:asym_phys}
+
+We revisit the $64\times$, $32\times$, and $16\times$ points of the symmetric ViT-S sweep to ask whether
+autoencoder design changes the distribution of decoded flow samples at fixed latent dimension.
+At $32\times$ and $16\times$ we train four variants with the Stage~2 loss and seed~0.
+At $64\times$ we compare the existing ViT-S with its physics-conditioned counterpart.
+The asymmetric model uses eight encoder blocks of width 512 and two decoder blocks of width 192. A second variant
+adds Gaussian noise of standard deviation $0.08\,\mathrm{RMS}(z)$ before decoding during
+autoencoder training. The other two variants add physics conditioning to the symmetric ViT-S
+and to the noise-trained asymmetric model.
+
+The conditioned encoder and decoder modulate layer normalization using ten run parameters.
+These comprise the liquid Reynolds and Prandtl numbers, Stefan number, scaled saturation temperature,
+four vapor-to-liquid property ratios (density, viscosity, heat capacity, conductivity),
+nucleation-site density, and waiting time. The Stefan number and site density vary within
+all five fluid/regime groups. Scaled saturation temperature also varies in the subcooled groups.
+The other seven parameters are constant within each group. Parameter standardization uses the training runs.
+The conditional flow model receives the regime and wall temperature for every variant.
+The asymmetric autoencoders use a peak learning rate of $3\times10^{-4}$ and the symmetric
+ones use $5\times10^{-4}$. At $32\times$, conditioning increases the symmetric autoencoder
+from 22.1 to 30.1 million parameters and the asymmetric autoencoder from 26.9 to 36.5 million.
+Conditioning effects therefore include the added modulation capacity.
+
+On the full test split, the symmetric ViT-S has the lowest mean four-field VRMSE among the
+models tested at $32\times$ ($0.109$) and $16\times$ ($0.078$). At $16\times$, adding physics to
+this backbone raises the wall-temperature probe $R^2$ from $0.771$ to $0.871$, while
+temperature VRMSE increases from $0.090$ to $0.107$. Since the conditioned encoder
+receives temperature-dependent inputs, this probe measures information available from
+both the frame and the run metadata.
+
+\begin{figure}[ht!]
+\centering
+\includegraphics[width=\linewidth]{asym_phys_diffusability.png}
+\caption{Matched-ratio autoencoder comparison on the same 64 frames per held-out run
+($1,152$ frames). Open markers use reconstructions of real frames. Filled markers use
+samples from the conditional flow model. Lower values indicate better agreement with the
+simulations.}
+\label{fig:asym_phys_diffusability}
+\end{figure}
+
+At $64\times$, conditioning lowers full-test four-field VRMSE from $0.1664$ to $0.1592$ and
+temperature VRMSE from $0.1842$ to $0.1748$. On the generation evaluation it lowers PhysFD
+from $5.75$ to $4.34$, observable $W_1$ from $0.386$ to $0.364$, spectral error from
+$0.217$ to $0.201$, and profile error from $0.163$ to $0.155$.
+
+\Cref{fig:asym_phys_diffusability} shows that the value of training-time noise depends on the
+bottleneck. At $32\times$, noise reduces generated PhysFD for the asymmetric model from
+$22.68$ to $4.96$. At $16\times$, it changes PhysFD only from $4.23$ to $4.17$, and
+observable $W_1$ increases from $0.446$ to $0.460$. The physics-conditioned symmetric model
+has the lowest observable $W_1$ at each matched ratio. At $16\times$, combining
+asymmetry, noise, and physics gives the lowest PhysFD ($3.01$) but the highest paired
+four-field VRMSE ($0.117$). Each point represents a single training seed.
 
 \end{document}
