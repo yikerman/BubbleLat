@@ -14,6 +14,7 @@ ROOT = Path("outputs/diffusability")
 OUT = Path("figures")
 INK, MUTED, GRID = "#173249", "#7b8a96", "#e6eaee"
 RECON, GEN, BEST = "#5b7fa6", "#c2410c", "#15803d"
+SMOOTH = "#6d28d9"
 RATIOS = [512, 256, 128, 64, 32, 16, 8]
 EXAMPLE = "PoolBoiling-Subcooled-LN2-2D/Twall_-164"
 
@@ -58,7 +59,7 @@ def ucurve() -> None:
     axes[1].annotate(f"best: {RATIOS[best]}×", (xs[best], gen[best]),
                      (xs[best] - 1.6, gen[best] + 14), color=BEST, fontsize=13, weight="bold",
                      arrowprops={"arrowstyle": "->", "color": BEST})
-    axes[1].annotate("collapses", (xs[-1], gen[-1]), (xs[-1] - 2.3, gen[-1] - 3),
+    axes[1].annotate("worst (20k steps)", (xs[-1], gen[-1]), (xs[-1] - 3.4, gen[-1] - 3),
                      color=GEN, fontsize=13, arrowprops={"arrowstyle": "->", "color": GEN})
     fig.savefig(OUT / "slides_ucurve.png", dpi=220)
     plt.close(fig)
@@ -76,7 +77,7 @@ def genfree() -> None:
     axes[0].set_title("Reconstruction\n(VRMSE, lower is better)", color=INK, fontsize=13.5)
     axes[0].set_ylim(0, max(recon) * 1.15)
     for dt, style in (("1", "-o"), ("8", "--s")):
-        axes[1].plot(xs, steps[dt], style, color=GEN, lw=2.6, ms=8, label=f"Δt = {dt}")
+        axes[1].plot(xs, steps[dt], style, color=SMOOTH, lw=2.6, ms=8, label=f"Δt = {dt}")
     axes[1].set_title("Step distance between frames\n(1 = two random frames, lower is smoother)",
                       color=INK, fontsize=13.5)
     axes[1].set_ylim(0, 0.8)
@@ -86,7 +87,7 @@ def genfree() -> None:
         ax.set_xlabel("compression  (bigger latent →)", color=MUTED)
         ax.grid(axis="y", color=GRID)
     axes[1].annotate("as rough as 512×", (xs[-1], steps["1"][-1]), (xs[-3] - 0.4, 0.33),
-                     color=GEN, fontsize=13, arrowprops={"arrowstyle": "->", "color": GEN})
+                     color=SMOOTH, fontsize=13, arrowprops={"arrowstyle": "->", "color": SMOOTH})
     fig.savefig(OUT / "slides_genfree.png", dpi=220)
     plt.close(fig)
 
@@ -95,22 +96,22 @@ def sweep() -> None:
     files = {r: np.load(ROOT / f"samples_vits_r{r}.npz") for r in RATIOS}
     i = files[8]["run"].tolist().index(EXAMPLE)
     runs = {r: load(f"vits_r{r}") for r in RATIOS}
-    fig, axes = plt.subplots(2, len(RATIOS) + 1, figsize=(12.5, 3.7), layout="constrained")
+    fig, axes = plt.subplots(2, len(RATIOS) + 1, figsize=(12.5, 4.1), layout="constrained")
     temperature(axes[0, 0], files[8]["real"][i, 1])
-    axes[0, 0].set_title("Real", color=INK, fontsize=12, weight="bold")
+    axes[0, 0].set_title("Real", color=INK, fontsize=17, weight="bold")
     axes[1, 0].axis("off")
-    axes[1, 0].text(0.5, 0.5, "new frames,\nsame fluid and\nheater temp.", ha="center", va="center",
-                    color=MUTED, fontsize=10.5, transform=axes[1, 0].transAxes)
+    axes[1, 0].text(0.5, 0.5, "new samples,\nsame\nconditions", ha="center", va="center",
+                    color=MUTED, fontsize=14, transform=axes[1, 0].transAxes)
     for k, r in enumerate(RATIOS, start=1):
         color = BEST if r == 32 else GEN if r == 8 else INK
         temperature(axes[0, k], files[r]["rec"][i, 1])
         temperature(axes[1, k], files[r]["gen"][i, 1])
-        axes[0, k].set_title(f"{r}×", color=color, fontsize=12, weight="bold")
-        axes[0, k].set_xlabel(f"VRMSE {runs[r]['recon']['vrmse_mean4']:.2f}", color=MUTED, fontsize=10)
-        axes[1, k].set_xlabel(f"PhysFD {runs[r]['diffusion']['gen']['phys_fd']:.1f}", color=color,
-                              fontsize=10)
-    axes[0, 1].set_ylabel("Reconstructed", color=INK, fontsize=12)
-    axes[1, 1].set_ylabel("Generated", color=INK, fontsize=12)
+        axes[0, k].set_title(f"{r}×", color=color, fontsize=17, weight="bold")
+        axes[0, k].set_xlabel(f"{runs[r]['recon']['vrmse_mean4']:.2f}", color=MUTED, fontsize=15)
+        axes[1, k].set_xlabel(f"{runs[r]['diffusion']['gen']['phys_fd']:.1f}", color=color,
+                              fontsize=15)
+    axes[0, 1].set_ylabel("Recon.", color=INK, fontsize=15)
+    axes[1, 1].set_ylabel("Generated", color=INK, fontsize=15)
     for f in files.values():
         f.close()
     fig.savefig(OUT / "slides_sweep.png", dpi=220)
@@ -158,7 +159,7 @@ def data() -> None:
         frame = f["real"][f["run"].tolist().index(EXAMPLE)]
     fig, axes = plt.subplots(1, 4, figsize=(11, 3.4), layout="constrained")
     vmax = np.abs(frame[2:]).max()
-    styles = [("Bubbles (vapor)", "Blues_r", None), ("Temperature", "inferno", None),
+    styles = [("Interface distance", "Blues_r", None), ("Temperature", "inferno", None),
               ("Velocity u", "coolwarm", vmax), ("Velocity v", "coolwarm", vmax)]
     for ax, field, (title, cmap, lim) in zip(axes, frame, styles, strict=True):
         if title == "Temperature":

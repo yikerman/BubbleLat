@@ -17,77 +17,59 @@
 \slide{1. Title}{5s}{0:05}
 Hi, I'm Yi. My project is learned compression of boiling simulations.
 
-\slide{2. The question}{25s}{0:30}
+\slide{2. The question}{30s}{0:35}
 In pool boiling, a heater makes bubbles that grow, detach, and rise with hot plumes. Simulation is
-expensive, so a natural tool is a latent generative model, like Stable Diffusion. \emph{[figure]}
+expensive, so a natural tool is a latent generative model, like Stable Diffusion. \emph{[diagram]}
 One shared decoder, two paths: reconstruct a real frame, or decode a sampled latent. Question: is the
 best-reconstructing latent also the easiest to generate in? My guess: more compression, harder latent.
 
-\slide{3. Data and setup}{20s}{0:50}
+\slide{3. Data and setup}{25s}{1:00}
 BubbleML: 94 simulations of three fluids, four fields per frame. I test on 18 unseen simulations.
-Three stages: pick a backbone, tune it for reconstruction, then sweep the latent size with a fixed
-generator.
+The generator is a flow-matching transformer conditioned on fluid and heater temperature.
+Reconstruction is VRMSE, error relative to the frame's own variation, and bubble-mask IoU.
 
-\slide{4. Stage 1}{20s}{1:10}
-At 64$\times$, the ViT beats the conv autoencoder everywhere, at the same FLOPs and a third less
-memory. So attention it is.
+\slide{4. The autoencoder}{40s}{1:40}
+Stage one: a ViT beats a conv autoencoder at the same FLOPs and less memory. Stage two tuned it:
+squashing the interface distance with a tanh raised IoU from 0.71 to 0.89; few wide tokens cut
+attention compute four times; and a per-frame normalized loss, with temperature weighted double,
+cut temperature error 13 percent, at a small cost in velocity.
 
-\slide{5. Stage 2: architecture}{20s}{1:30}
-The settled model is a symmetric ViT-S with 64 tokens and a 16-by-8-by-8 latent. Squashing the
-interface distance with a tanh raised vapor IoU from 0.71 to 0.89, and few wide tokens cut attention
-compute four times.
+\slide{5. Generator-free result}{40s}{2:20}
+Now the sweep over latent size, first with no generator. Reconstruction and the probe keep
+improving. Step distance measures how far the latent moves between adjacent frames, relative to
+random pairs. Heavy compression is rough, as I guessed. But it rises again at 8$\times$, though that
+may partly be finer, faster detail.
 
-\slide{6. Stage 2: loss}{25s}{1:55}
-The main loss term is relative error per frame: each frame's error over its own variance, so every
-fluid counts equally, and it is exactly the VRMSE metric. A gradient term sharpens edges; a small L1
-term and double weight on temperature, the hardest field. Temperature error drops 13 percent.
+\slide{6. End-to-end result}{50s}{3:10}
+End-to-end, I score generated frames with PhysFD: an FID with 18 physics features instead of
+Inception features. With one generator budget for all sizes, generation is best at 32$\times$ and
+worst at 8$\times$: 46, versus 0.18 for its reconstructions. Is 8$\times$ just undertrained? Partly:
+four times more steps brings it to 12. But 32$\times$ overfits at that budget, and its best is
+still 3.5. So the bigger latent stays harder to generate.
 
-\slide{7. Evaluation metrics}{20s}{2:15}
-Generator-free metrics need only the autoencoder: reconstruction, a linear probe, and step distance
-between frames. PhysFD needs a trained generator.
+\slide{7. One simulation across compression}{20s}{3:30}
+\emph{[top]} One frame, reconstructed sharper and sharper. \emph{[bottom]} One sample per size:
+most boiling-like at 32$\times$. Single samples vary; PhysFD is over all of them.
 
-\slide{8. Generator-free result}{30s}{2:45}
-First, no generator needed. Reconstruction and the probe keep improving with size. Step distance
-tests my guess: heavily compressed latents are rough, as expected. At 8$\times$ it rises again,
-though that may partly be finer, faster-changing detail rather than a defect.
+\slide{8. Hints, what did not work}{40s}{4:10}
+Hinting the autoencoder with ten known simulation settings, like the Reynolds number, made
+generation better at every size, even where reconstruction got slightly worse. What didn't work:
+sharpening tricks and a bigger ViT didn't help, and KL regularization hurt both. Next: tune the
+generator budget per size, more seeds, and a heavy-encoder, light-decoder design, which so far is
+inconclusive.
 
-\slide{9. Why PhysFD}{30s}{3:15}
-A generated frame has no ground-truth twin, so we need a distance between distributions, like FID.
-FID's features come from photos, so I use 18 physics features: six boiling observables, like vapor
-fraction and bubble count, plus each field's power in three wavenumber bands. Matching mean and covariance catches bias and lost diversity. Per
-test simulation, 64 real versus 64 generated frames. The same score on reconstructions is the
-decoder's floor; the rest is the generator.
-
-\slide{10. End-to-end result}{30s}{3:45}
-End-to-end, with the same generator recipe at every size: my guess holds down to 32$\times$.
-Beyond that it reverses: at 8$\times$, PhysFD is 0.18 decoding real latents but 46 decoding
-sampled ones. So both views show a trade-off between compression and how usable the latent is.
-They disagree on the best size, and the recipe wasn't tuned per size.
-
-\slide{11. Same frame across compression}{20s}{4:05}
-\emph{[top]} Reconstructions sharpen steadily left to right. \emph{[bottom]} Generated frames look
-most like boiling at 32$\times$ and turn to speckle at 8$\times$. Each is one sample; the score is
-over all of them.
-
-\slide{12. Parameter hints}{20s}{4:25}
-Hinting the autoencoder with ten simulation parameters, like the Reynolds number, improved
-generation at every size; at 16$\times$, PhysFD fell from 16 to 3.5. These are side inputs, not in the latent.
-
-\slide{13. What did not work, ideas}{20s}{4:45}
-A heavy encoder with a light decoder was inconsistent; sharpening tricks, a bigger ViT, and KL
-regularization didn't help. Next: tune the generator per size, a POD control for step distance,
-and more seeds.
-
-\slide{14. Conclusion}{15s}{5:00}
-To conclude: compression trades off against how usable the latent is, in both directions.
-Reconstruction alone picks the wrong latent. Choose the size by what you'll do with it. Thank you.
+\slide{9. Conclusion}{25s}{4:35}
+To conclude: compression trades off against how usable the latent is, in both directions. The
+generator budget has to grow with latent size. And reconstruction alone picks the wrong latent.
+Choose the size, and the budget, by what you'll do with it. Thank you.
 
 \vfill
-\noindent\textbf{Likely questions}
+\noindent\textbf{Likely questions} \quad (backup slides: loss, metric definitions, PhysFD protocol, Stage 1 table)
 
-\textbf{Is 8$\times$ just too big for the generator?} Possibly. A larger generator or longer
-training might close the gap. I held it fixed, 17M parameters and 20k steps, so every latent gets
-the same budget. \emph{[Update with the 80k-step control if it finishes.]}
+\textbf{Is 8$\times$ just undertrained?} Partly. With 4$\times$ more generator steps (80k),
+8$\times$ went from 46.4 to 12.2, but 32$\times$ overfit (held-out loss 0.88 $\to$ 1.33, PhysFD
+3.5 $\to$ 7.2). Best budget per size: 32$\times$ 3.5 vs 8$\times$ 12.2. A proper study would tune
+the budget per size with early stopping.
 
 \textbf{Aren't the parameter hints free information?} Yes, by design. They are known simulation
 settings, so the latent no longer has to store them. The compression ratio counts only the latent.
