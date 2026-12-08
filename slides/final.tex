@@ -165,11 +165,12 @@
     \textbf{Next}
     \begin{itemize}
       \item Tune the generator budget per size (early stopping), more seeds.
-      \item Heavy encoder, light decoder: inconclusive so far; needs further experiments.
+      \item Heavy encoder, light \emph{local-attention} decoder, since boiling physics is local;
+        the first asymmetric test was inconclusive.
       \item POD control for step distance; extend to rollouts.
     \end{itemize}
   \end{columns}
-  \slidecite{Adaptive LayerNorm: Peebles \& Xie 2023. MAE: He et al. 2022. DC-AE: Chen et al. 2025. Focal frequency loss: Jiang et al. 2021. $\beta$-VAE: Higgins et al. 2017. Hint results at the 20k-step budget.}
+  \slidecite{Adaptive LayerNorm: Peebles \& Xie 2023. MAE: He et al. 2022. Local attention: Liu et al. (Swin) 2021, Hassani et al. 2023. DC-AE: Chen et al. 2025. Focal frequency loss: Jiang et al. 2021. $\beta$-VAE: Higgins et al. 2017. Hint results at the 20k-step budget.}
 \end{frame}
 
 \begin{frame}{Conclusion}
@@ -305,6 +306,8 @@
     \item Hassan et al. BubbleML: a multiphase multiphysics dataset and benchmarks for machine learning. NeurIPS Datasets \& Benchmarks, 2023.
     \item Hassan et al. Bubbleformer: forecasting boiling with transformers (BubbleML 2.0). arXiv:2507.21244, 2025.
     \item He et al. Masked autoencoders are scalable vision learners. CVPR 2022.
+    \item Hassani et al. Neighborhood attention transformer. CVPR 2023.
+    \item Liu et al. Swin transformer: hierarchical vision transformer using shifted windows. ICCV 2021.
     \item Heusel et al. GANs trained by a two time-scale update rule converge to a local Nash equilibrium (FID). NeurIPS 2017.
     \item Esser et al. Scaling rectified flow transformers for high-resolution image synthesis (SD3). ICML 2024.
     \item Higgins et al. $\beta$-VAE: learning basic visual concepts with a constrained variational framework. ICLR 2017.

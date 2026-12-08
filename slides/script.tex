@@ -55,8 +55,8 @@ most boiling-like at 32$\times$. Single samples vary; PhysFD is over all of them
 Hinting the autoencoder with ten known simulation settings, like the Reynolds number, made
 generation better at every size, even where reconstruction got slightly worse. What didn't work:
 sharpening tricks and a bigger ViT didn't help, and KL regularization hurt both. Next: tune the
-generator budget per size, more seeds, and a heavy-encoder, light-decoder design, which so far is
-inconclusive.
+generator budget per size, more seeds, and a heavy encoder with a light, local-attention decoder,
+since boiling physics is local.
 
 \slide{9. Conclusion}{25s}{4:35}
 To conclude: compression trades off against how usable the latent is, in both directions. The
