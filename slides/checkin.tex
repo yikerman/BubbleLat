@@ -2,13 +2,16 @@
 \setbeamertemplate{navigation symbols}{}
 \setbeamertemplate{footline}[frame number]
 \usepackage{booktabs}
+\usepackage{mathtools}
+\usepackage{tikz}
+\usetikzlibrary{positioning}
 \graphicspath{{../figures/}}
 
 \title{BubbleLat}
-\subtitle{Learned compression of boiling frames, and whether the latents mean anything}
+\subtitle{Evaluation on learnt compression of boiling frames}
 \author{Yi Cao}
-\institute{EECS 221 check-in}
-\date{November 15, 2026}
+\institute{EECS 221}
+\date{\today}
 
 \begin{document}
 
@@ -17,21 +20,63 @@
 \end{frame}
 
 \begin{frame}{Setup}
+  Research goal, for single pool boiling frames compressed to a latent:
+  \begin{enumerate}
+    \item Reconstruction: how well the frame is recovered.
+    \item Latent quality: how well physical quantities can be read off the latent.
+  \end{enumerate}
+  \vspace{0.3em}
   \begin{itemize}
-    \item \textbf{Data:} BubbleML 2.0 pool boiling, 94 runs in 5 fluid/regime directories
-      (FC-72, LN2, R515B), single frames at $128\times128$, 4 fields
-      (distance function, temperature, $u$, $v$).
-    \item \textbf{Split by run}, never by frame: per directory, held-out wall temperatures
-      inside the training range (interpolation).
-    \item \textbf{Temperature per run:} $\theta = (T - T_\mathrm{bulk})/(T_\mathrm{wall} - T_\mathrm{bulk})$.
-      With one global scale, fluids $\sim$250\,K apart swamped the structure inside a frame.
-    \item \textbf{Models:} Downsample (average pool), POD (PCA), ConvAE.
-      Compression $4\times$ to $256\times$.
-    \item \textbf{Reconstruction:} VRMSE in physical units (1 = frame mean), error per
-      wavenumber band, vapor-mask IoU.
-    \item \textbf{Readout:} ridge probe from the frozen latent, fitted on training runs,
-      scored on test runs: vapor fraction, interface length, bubble count, wall temperature.
-      Control: the same ConvAE, untrained.
+    \item Data: BubbleML 2.0 pool boiling, 94 runs (FC-72, LN2, R515B).
+      Each frame is $128\times128$ with 4 fields: distance to the interface, temperature, $u$, $v$.
+    \item Split: in each fluid, runs are sorted by wall temperature and 1 in 5 runs is held out
+      for validation, 1 in 5 for test.
+    \item Temperature is rescaled per run to $\theta = (T - T_\mathrm{bulk})/(T_\mathrm{wall} - T_\mathrm{bulk})$.
+      The fluids sit about 250\,K apart, so one global scale washed out everything inside a frame.
+    \item Three models are compared: downsampling (average pooling), POD, and a conv autoencoder,
+      each at $4\times$ to $256\times$ compression.
+    \item The latent is tested with a linear probe for four physical quantities of the frame.
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{The ConvAE}
+  \centering
+  \begin{tikzpicture}[
+      box/.style={draw, minimum height=1.3em, font=\footnotesize},
+      lbl/.style={font=\scriptsize, align=center},
+      >=stealth, node distance=0.25cm and 0.35cm]
+    \node[box] (x) {$4{\times}128{\times}128$};
+    \node[box, right=of x] (e1) {$32{\times}64{\times}64$};
+    \node[box, right=of e1] (e2) {$64{\times}32{\times}32$};
+    \node[box, right=of e2] (e3) {$128{\times}16{\times}16$};
+    \node[box, right=of e3, very thick] (z) {$4{\times}16{\times}16$};
+    \draw[->] (x) -- (e1);
+    \draw[->] (e1) -- (e2);
+    \draw[->] (e2) -- (e3);
+    \draw[->] (e3) -- (z);
+    \node[lbl, above=0.6cm of e2] {encoder: conv block, then $2{\times}2$ average pool};
+    \node[lbl, above=0.15cm of z] {latent};
+
+    \node[box, below=1.4cm of z.south east, anchor=north east] (d3) {$128{\times}16{\times}16$};
+    \node[box, left=of d3] (d2) {$64{\times}32{\times}32$};
+    \node[box, left=of d2] (d1) {$32{\times}64{\times}64$};
+    \node[box, left=of d1] (d0) {$32{\times}128{\times}128$};
+    \node[box, left=of d0] (xh) {$4{\times}128{\times}128$};
+    \node[lbl, below=0.15cm of xh] {reconstruction};
+    \draw[->] (z.south -| d3.north) -- (d3.north);
+    \draw[->] (d3) -- (d2);
+    \draw[->] (d2) -- (d1);
+    \draw[->] (d1) -- (d0);
+    \draw[->] (d0) -- (xh);
+    \node[lbl, below=0.5cm of d2] {decoder: $2{\times}$ nearest upsample, then conv block};
+  \end{tikzpicture}
+  \vspace{0.3em}
+  \begin{itemize}
+    \item Conv block: two rounds of ($3{\times}3$ conv, GroupNorm, GELU).
+      A $1{\times}1$ conv goes into and out of the latent, and maps back to 4 fields at the end.
+    \item The $64\times$ model is shown. The ratio is changed by adding or removing pooling levels,
+      always with 4 latent channels, so each level is $4\times$.
+    \item Trained with MSE on normalized fields, AdamW, learning rate $10^{-3}$ with cosine decay.
   \end{itemize}
 \end{frame}
 
@@ -51,12 +96,52 @@
     ConvAE     & 0.77 & \textbf{0.70} & \textbf{0.63} & \textbf{0.49} \\
     \bottomrule
   \end{tabular}
-  \par\vspace{0.3em}{\footnotesize Test set, mean of 4 fields. ConvAE: 3 seeds, std $\le 0.002$.}
+  \par\vspace{0.3em}{\footnotesize Test set, averaged over the 4 fields. ConvAE is 3 seeds,
+    std at most 0.002. VRMSE is in physical units; 1 means as bad as predicting the frame mean.}
   \vspace{0.6em}
   \begin{itemize}
-    \item All models keep large scales and lose small ones first.
-    \item ConvAE: compression set by pooling depth ($4^\text{levels}$), 4 latent channels.
-      Pooling deeper and widening the latent instead gave a flat curve below $16\times$.
+    \item The ConvAE has the lowest error at every ratio.
+    \item Every model loses the small scales first (backup slide).
+    \item Pooling deeper with more latent channels was also tried. It reached the same ratios
+      with worse error, so 4 channels were kept.
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{Evaluating the latent}
+  \centering
+  \vspace{0.3em}
+  \begin{tikzpicture}[
+      box/.style={draw, minimum height=1.4em, font=\footnotesize, align=center},
+      >=stealth, node distance=0.5cm and 0.6cm]
+    \node[box] (x) {frame};
+    \node[box, right=of x] (enc) {frozen\\encoder};
+    \node[box, right=of enc] (z) {latent $z$\\(flattened)};
+    \node[box, right=of z] (ridge) {ridge\\regression};
+    \node[box, right=of ridge] (yhat) {$\hat y$};
+    \node[box, below=of ridge] (y) {$y$ from the true frame};
+    \node[box, right=1.2cm of yhat] (r2) {test $R^2$};
+    \draw[->] (x) -- (enc);
+    \draw[->] (enc) -- (z);
+    \draw[->] (z) -- (ridge);
+    \draw[->] (ridge) -- (yhat);
+    \draw[->] (yhat) -- (r2);
+    \draw[->] (x) |- (y);
+    \draw[->] (y) -| (r2);
+  \end{tikzpicture}
+  \vspace{0.4em}
+  \begin{itemize}
+    \item Targets, from the true frame with vapor mask $m = \mathbf{1}[\text{SDF} > 0]$:
+      \[
+        y = \big(\underbrace{\operatorname{mean}(m)}_{\mathclap{\text{vapor fraction}}},\qquad
+          \underbrace{\#\,\text{edges}(m)}_{\mathclap{\text{interface length}}},\qquad
+          \underbrace{\#\,\text{components}(m)}_{\mathclap{\text{bubble count}}},\qquad
+          \underbrace{\tilde T_\mathrm{wall}}_{\mathclap{\text{wall temperature}}}\big)
+      \]
+      with $\tilde T_\mathrm{wall}$ standardized within each fluid.
+    \item The probe is fitted on training runs, the ridge penalty is picked on validation runs,
+      and $R^2$ is reported on test runs. The score is the mean $R^2$ over the 4 targets.
+    \item A high $R^2$ means the four targets are close to a linear function of $z$
+      (linear probe, Alain \& Bengio 2016).
   \end{itemize}
 \end{frame}
 
@@ -68,29 +153,30 @@
     \begin{column}{0.4\textwidth}
       \small
       \begin{itemize}
-        \item Spearman $-0.84$ over 11 models, mostly between families.
-        \item ConvAE probe $R^2$ is flat (0.83) from $4\times$ to $64\times$ while its
-          error grows $3.5\times$.
-        \item Downsample is flat too, with no learning.
-        \item Untrained ConvAE already reaches 0.64.
-        \item \textbf{Reading:} these frame-level targets need only coarse structure,
-          which survives every ratio. Not yet a statement about latents in general.
+        \item Lower error goes with a better probe (Spearman $-0.84$), but mostly
+          because the model families separate.
+        \item ConvAE probe stays at $R^2 \approx 0.83$ from $4\times$ to $64\times$,
+          while the error goes up $3.5\times$.
+        \item Downsampling is flat too. An untrained ConvAE gets 0.64.
       \end{itemize}
+      \vspace{0.3em}
+      These targets only need the coarse picture, which every model keeps,
+      so this probe can't tell latents apart yet.
     \end{column}
   \end{columns}
 \end{frame}
 
-\begin{frame}{Revised plan}
+\begin{frame}{Next steps}
+  The probe targets are too easy, so most of the plan is about making the readout harder.
   \begin{enumerate}
-    \item \textbf{Fine-scale probe targets:} per-location vapor-mask probe from the spatial
-      latent, so probe difficulty rises with compression.
-    \item \textbf{Nonlinear readout:} 1-hidden-layer MLP probe; the MLP--ridge gap measures
-      how linear the latent is.
-    \item \textbf{Controls:} untrained encoder at every latent size; shuffled labels.
-    \item \textbf{$\beta$-VAE} on the ConvAE backbone, larger $\beta$ ($\ge 1$).
-    \item \textbf{Second architecture:} small ViT autoencoder at the same latent sizes.
-    \item \textbf{Generalization:} cross-fluid probe transfer (fit on FC-72, test on LN2);
-      geometry metrics (intrinsic dimension, CKA).
+    \item The vapor mask will be probed at each location from the spatial latent, which should get
+      harder as compression goes up.
+    \item A small MLP probe will be added next to the ridge probe. The gap between them shows how
+      linear the latent is.
+    \item Physics penalties will be added to the training loss.
+    \item A small ViT autoencoder will be trained at the same latent sizes, to see if this is a CNN thing.
+    \item The probe will be fitted on FC-72 and tested on LN2, and the latent geometry
+      will be measured (intrinsic dimension, CKA).
   \end{enumerate}
 \end{frame}
 
@@ -100,10 +186,10 @@
   \includegraphics[width=\linewidth]{spectrum.png}
   \small
   \begin{itemize}
-    \item Error rises with wavenumber for every model; 1.0 means the scale is lost.
-    \item Downsample keeps the largest scales best but drops everything past its grid
-      (above 1.0: nearest-neighbour upsampling adds blocky edges).
-    \item ConvAE wins from about 5 cycles per domain upward; POD is better at the largest scales.
+    \item For every model the error grows with wavenumber; 1.0 means that scale is gone.
+    \item Downsampling keeps the largest scales best but loses everything finer than its grid.
+      It goes above 1.0 because nearest-neighbour upsampling adds blocky edges.
+    \item The ConvAE is best from about 5 cycles per domain up; POD is better at the largest scales.
   \end{itemize}
 \end{frame}
 
