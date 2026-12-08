@@ -19,7 +19,7 @@ physical-unit reconstruction, and latent quality (linear readout and diffusabili
 | `configs/` | `base.yaml` (shared trainer/data), `hpc3.yaml` (cluster overrides), `configs/model/*.yaml` |
 | `scripts/*.slurm` | Slurm jobs on HPC3 (`common.sh` provides `evaluate`, `fit_test`, `probe`) |
 | `scripts/{pipeline,scatter,spectrum,spectrum_vits,cost,ablation,recon_vis,tables}.py` | reproduce paper figures (`figures/*.png`) and result tables from wandb & checkpoints |
-| `paper/` | report (`paper/main.tex`, `paper/refs.bib`) |
+| `paper/` | report (`paper/main.tex`, `paper/refs.bib`); `slides/`: check-in and final decks, talk script; build with `scripts/build_tex.sh` |
 
 ## Setup & local smoke test
 
@@ -100,6 +100,14 @@ uv run python scripts/cost.py         # figures/cost.png
 uv run python scripts/ablation.py     # figures/ablation.png
 uv run python scripts/recon_vis.py    # figures/recon.png, figures/recon_saturated.png (from 64x ckpts)
 uv run python scripts/tables.py       # full recon, spectral, vapor IoU, probe, and Wave 1-4 tables
+uv run python scripts/slides_figs.py  # figures/slides_*.png for slides/final.tex (from outputs/diffusability)
+```
+
+The figures are tracked in `figures/`, so the documents build without rerunning the above:
+
+```bash
+scripts/build_tex.sh                  # paper/main.pdf, slides/final.pdf, slides/script.pdf, slides/checkin.pdf
+scripts/build_tex.sh slides/final.tex # one document; `scripts/build_tex.sh clean` removes build files
 ```
 
 ## Extending
