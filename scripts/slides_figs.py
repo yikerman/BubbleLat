@@ -118,22 +118,6 @@ def sweep() -> None:
     plt.close(fig)
 
 
-def samples() -> None:
-    with np.load(ROOT / "samples_vits_r8.npz") as f8, np.load(ROOT / "samples_vits_r32.npz") as f32:
-        i = f8["run"].tolist().index(EXAMPLE)
-        assert f32["run"].tolist()[i] == EXAMPLE
-        panels = [(f8["real"][i, 1], "Real simulation", INK),
-                  (f8["rec"][i, 1], "Reconstructed at 8×", INK),
-                  (f8["gen"][i, 1], "Generated at 8×", GEN),
-                  (f32["gen"][i, 1], "Generated at 32×", BEST)]
-    fig, axes = plt.subplots(1, 4, figsize=(11, 3.2), layout="constrained")
-    for ax, (theta, title, color) in zip(axes, panels, strict=True):
-        temperature(ax, theta)
-        ax.set_title(title, color=color, fontsize=14, weight="bold")
-    fig.savefig(OUT / "slides_samples.png", dpi=220)
-    plt.close(fig)
-
-
 def hints() -> None:
     ratios = [64, 32, 16]
     xs = np.arange(len(ratios))
@@ -179,7 +163,6 @@ def main() -> None:
     ucurve()
     genfree()
     sweep()
-    samples()
     hints()
     data()
 
